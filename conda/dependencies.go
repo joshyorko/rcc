@@ -142,14 +142,12 @@ func recordPyPILayer(prefix string, index int, names []string) error {
 }
 
 func (it *Environment) FreezeInstalledDependencies(prefix string, fixed dependencies) (*Environment, error) {
-	owners := make(map[string]int)
+	var owners map[string]int
 	if it.ProviderPlan != nil {
-		for index, layer := range it.ProviderPlan.Layers {
-			if layer.Provider != "uv" && layer.Provider != "pip" {
-				continue
-			}
+		hasOwnerRecord := false
+		for index := range it.ProviderPlan.Layers {
 			body, err := os.ReadFile(providerLayerInventoryPath(prefix, index))
-			if os.IsNotExist(err) {
+			if os.IsNotExist(err) && !hasOwnerRecord {
 				continue // Older prefixes have no per-layer provenance.
 			}
 			if err != nil {
@@ -159,9 +157,16 @@ func (it *Environment) FreezeInstalledDependencies(prefix string, fixed dependen
 			if err := json.Unmarshal(body, &names); err != nil {
 				return nil, err
 			}
+			if owners == nil {
+				owners = make(map[string]int)
+			}
+			if index == 0 {
+				hasOwnerRecord = true
+			}
 			for _, name := range names {
-				if _, exists := owners[name]; exists {
-					return nil, fmt.Errorf("multiple PyPI layers claim %q", name)
+				name = providerPackageName(name)
+				if previous, exists := owners[name]; exists && previous != index {
+					return nil, fmt.Errorf("multiple provider layers claim %q", name)
 				}
 				owners[name] = index
 			}

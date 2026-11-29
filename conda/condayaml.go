@@ -353,8 +353,11 @@ func addProviderInventory(plan *ProviderPlan, fixed dependencies, owners map[str
 			continue
 		}
 		index, recorded := owners[name]
+		if recorded && index == 0 {
+			continue // Recreated by the pinned runtime or the owning Conda package.
+		}
 		if !recorded {
-			if pypiCount != 1 {
+			if owners != nil || pypiCount != 1 {
 				return fmt.Errorf("cannot identify the installing layer for PyPI package %q", dep.Name)
 			}
 			index = singlePyPI

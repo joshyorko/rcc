@@ -94,6 +94,10 @@ print(json.dumps(dict(python=sys.executable, pythonVersion=platform.python_versi
             assert (runtime["pythonVersion"], runtime["pipVersion"], runtime["zlibVersion"]) == ("3.12.15", "25.0.1" if pypi == "pip" else None, "1.3.2"), runtime
             if "provider-receipt" not in (prefix / "golden-ee.yaml").read_text():
                 raise RuntimeError(f"{conda}->{pypi}: wheel absent from environment inventory")
+            owner_dists = json.loads((prefix / "rcc-provider-pypi-layer-0.json").read_text())
+            layer_dists = json.loads((prefix / "rcc-provider-pypi-layer-1.json").read_text())
+            if ("pip" in owner_dists) != (pypi == "pip") or layer_dists != ["provider-receipt"]:
+                raise RuntimeError(f"{conda}->{pypi}: unexpected installed distribution ownership")
             if artifact:
                 subprocess.run([sys.executable, str(Path(__file__).resolve().parents[2] / "scripts/qualify_provider_artifact.py"),
                                 "--rcc", str(rcc_binary), "--environment", str(manifest),

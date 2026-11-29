@@ -65,7 +65,9 @@ func runProviderLayer(layer ProviderLayer, index int, key, prefix string, output
 			return false, "", fmt.Errorf("uv managed Python installation failed")
 		}
 	case "rattler":
-		return false, "", installRattlerLayer(prefix, layer)
+		if err := installRattlerLayer(prefix, layer); err != nil {
+			return false, "", err
+		}
 	case "micromamba":
 		mamba, err := providerExecutable(layer)
 		if err != nil {
@@ -143,7 +145,17 @@ func runProviderLayer(layer ProviderLayer, index int, key, prefix string, output
 	default:
 		return false, "", fmt.Errorf("unknown provider %q", layer.Provider)
 	}
-	return false, "", nil
+	// The owner can supply Python distributions under a different Conda name,
+	// or as part of the managed interpreter itself.
+	var names []string
+	if python, found := FindPython(prefix); found {
+		installed, err := ownerPythonDistributions(prefix, python)
+		if err != nil {
+			return false, "", err
+		}
+		names = installed
+	}
+	return false, "", recordPyPILayer(prefix, index, names)
 }
 
 func providerPlanLayers(env *Environment, prefix string, output io.Writer, skip SkipLayer, recorder Recorder, force bool) (bool, bool, bool, string) {

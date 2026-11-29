@@ -27,7 +27,8 @@ def decode_and_durable_write(archive, destination, decoder, expected_sha256):
     started = time.perf_counter()
     with destination.open("wb") as output:
         if decoder:
-            process = subprocess.Popen(decoder, stdin=archive.open("rb"), stdout=subprocess.PIPE)
+            with archive.open("rb") as source:
+                process = subprocess.Popen(decoder, stdin=source, stdout=subprocess.PIPE)
             try:
                 while chunk := process.stdout.read(1 << 20):
                     output.write(chunk)
@@ -87,7 +88,11 @@ def main():
         expanded = root / "embedded.raw"
         with gzip.open(embedded, "rb") as compressed, expanded.open("wb") as output:
             shutil.copyfileobj(compressed, output, 1 << 20)
-        variants = [("raw", raw, None), ("embedded_gzip", embedded, ["gzip", "-dc"])]
+        if digest_file(expanded) != expected:
+            raise ValueError("embedded gzip does not contain the pinned executable")
+        variants = [("raw", raw, None)]
+        if shutil.which("gzip"):
+            variants.append(("embedded_gzip", embedded, ["gzip", "-dc"]))
         for name, command in (("gzip_opt9", ["gzip", "-9", "-n", "-c", str(raw)]),
                               ("zstd_19", ["zstd", "-19", "-q", "-c", str(raw)]),
                               ("lz4_hc", ["lz4", "-12", "-q", "-c", str(raw)])):

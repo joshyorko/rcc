@@ -235,8 +235,12 @@ func (p *providerPlanYaml) validate() error {
 			}
 			p.Layers[i].Version = l.NativeToolPin.Version
 		}
+		requirement := providerRequirement
+		if provider == "micromamba" || provider == "rattler" {
+			requirement = providerCondaRequirement
+		}
 		for _, value := range l.Packages {
-			if !providerRequirement.MatchString(value) {
+			if !requirement.MatchString(value) {
 				return fmt.Errorf("unsupported package specification at layer %d", i)
 			}
 		}
@@ -259,5 +263,8 @@ func (p *providerPlanYaml) validate() error {
 	return nil
 }
 
-var providerRequirement = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:[=<>!~][A-Za-z0-9.*=<>!~,+_-]+)?$`)
+const providerVersionConstraint = `(?:[=<>!~][A-Za-z0-9.*=<>!~,+_-]+)?$`
+
+var providerRequirement = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*` + providerVersionConstraint)
+var providerCondaRequirement = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*` + providerVersionConstraint)
 var providerChannel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)

@@ -109,6 +109,49 @@ func TestProviderFreezeUnrepresentableInventory(t *testing.T) {
 	}
 }
 
+func TestFreezeOwnerDistributions(t *testing.T) {
+	for _, owner := range []string{"uv-runtime", "micromamba", "rattler"} {
+		for _, installers := range [][]string{nil, {"uv"}, {"pip", "uv"}} {
+			t.Run(strings.Join(append([]string{owner}, installers...), "-"), func(t *testing.T) {
+				prefix := t.TempDir()
+				layers := []ProviderLayer{{Provider: owner, Packages: []string{"python=3.12.11"}}}
+				fixed := dependencies{{Name: "pip", Version: "24.3.1", Origin: "pypi"}}
+				ownerNames := []string{"pip"}
+				if owner != "uv-runtime" {
+					layers[0].Packages = append(layers[0].Packages, "pytorch=2.5")
+					fixed = append(fixed, &dependency{Name: "pytorch", Version: "2.5", Origin: "conda"}, &dependency{Name: "torch", Version: "2.5", Origin: "pypi"})
+					ownerNames = append(ownerNames, "torch")
+				}
+				if err := recordPyPILayer(prefix, 0, ownerNames); err != nil {
+					t.Fatal(err)
+				}
+				for i, installer := range installers {
+					dist := "demo-" + installer
+					layers = append(layers, ProviderLayer{Provider: installer, Packages: []string{dist}})
+					fixed = append(fixed, &dependency{Name: dist, Version: "1", Origin: "pypi"})
+					if err := recordPyPILayer(prefix, i+1, []string{dist, dist}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				env := &Environment{ProviderPlan: &ProviderPlan{Layers: layers}}
+				frozen, err := env.FreezeInstalledDependencies(prefix, fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, layer := range frozen.ProviderPlan.Layers {
+					if len(layer.Packages) != len(layers[i].Packages) {
+						t.Fatalf("layer %d contains unexpected packages: %v", i, layer.Packages)
+					}
+				}
+				fixed = append(fixed, &dependency{Name: "post-install-extra", Version: "1", Origin: "pypi"})
+				if _, err := env.FreezeInstalledDependencies(prefix, fixed); err == nil {
+					t.Fatal("post-install addition was attributed to an installer")
+				}
+			})
+		}
+	}
+}
+
 func TestCatalogFingerprintsProviderAndLegacyIdentity(t *testing.T) {
 	legacy := &Environment{Conda: []*Dependency{AsDependency("python=3.12")}, PostInstall: []string{"echo ready"}}
 	legacyHashes, err := legacy.CatalogFingerprints()

@@ -66,7 +66,11 @@ This is how you can experiment with it.
 
 For ordered provider plans, the run's freeze includes installed Conda packages
 in the owner layer and PyPI dependencies in their recorded installing layers.
-For older prefixes with a single PyPI layer, that layer owns the PyPI dependencies.
+Python distributions bundled with the runtime or an owning Conda package are
+recreated by that owner. RCC records them before installing PyPI layers. A
+prefix with no provenance records can use its single PyPI layer for otherwise
+unattributed PyPI dependencies. Once provenance is present, an unrecorded
+addition (including one installed by a post-install script) fails the freeze.
 If an older prefix has ambiguous ownership, or the inventory cannot
 fit the plan (for example, PyPI packages without a PyPI layer, or extra Conda
 packages with a uv-runtime owner), RCC reports an error instead of writing an

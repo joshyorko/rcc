@@ -3,8 +3,85 @@ package conda
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"testing"
 )
+
+func TestOwnerPythonDistributions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	root := t.TempDir()
+	site := filepath.Join(root, "site")
+	if err := os.Mkdir(site, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"B-1.dist-info", "a-1.dist-info", "A-2.dist-info"} {
+		if err := os.Mkdir(filepath.Join(site, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	python := filepath.Join(root, "python")
+	fixture := "#!/bin/sh\n[ \"$1 $2 $3\" = '-I -S -B' ] || exit 1\nprintf '%s\\n' '{\"purelib\":\"" + site + "\",\"platlib\":\"" + filepath.Join(root, "missing") + "\"}'\n"
+	if err := os.WriteFile(python, []byte(fixture), 0755); err != nil {
+		t.Fatal(err)
+	}
+	names, err := ownerPythonDistributions(root, python)
+	if err != nil || !reflect.DeepEqual(names, []string{"a", "a-1", "a-2", "b", "b-1"}) {
+		t.Fatalf("names %v: %v", names, err)
+	}
+}
+
+func TestProviderIndirectPythonCollisionAndDedup(t *testing.T) {
+	root := t.TempDir()
+	write := func(dir, name string) {
+		t.Helper()
+		path := filepath.Join(root, dir)
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "METADATA"), []byte("Name: "+name+"\n\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old-1.dist-info", "Old_Package")
+	before, err := snapshotProviderFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("new-1.dist-info", "old-package")
+	if _, err := verifyProviderOwnership(root, before, map[string]bool{".": true}); err == nil {
+		t.Fatal("missed indirect Python collision")
+	}
+	if err := os.RemoveAll(filepath.Join(root, "new-1.dist-info")); err != nil {
+		t.Fatal(err)
+	}
+	write("new-1.dist-info", "New_Package")
+	write("new-2.dist-info", "new-package")
+	names, err := verifyProviderOwnership(root, before, map[string]bool{".": true})
+	if err != nil || !reflect.DeepEqual(names, []string{"new-package"}) {
+		t.Fatalf("names %v: %v", names, err)
+	}
+}
+
+func TestResolveProviderInstallRoot(t *testing.T) {
+	root := t.TempDir()
+	physical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveProviderInstallRoot(filepath.Join(root, "missing", "site"))
+	if err != nil || resolved != filepath.Join(physical, "missing", "site") {
+		t.Fatalf("%s: %v", resolved, err)
+	}
+	if err := os.Symlink("missing", filepath.Join(root, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveProviderInstallRoot(filepath.Join(root, "dangling", "site")); err == nil {
+		t.Fatal("accepted dangling symlink")
+	}
+}
 
 func TestProviderOwnership(t *testing.T) {
 	for _, tc := range []struct {
