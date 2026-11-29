@@ -206,7 +206,7 @@ func providerInstallRoots(prefix, python string) (map[string]bool, error) {
 		}
 		rel, err := filepath.Rel(root, resolved)
 		if err != nil || !filepath.IsLocal(rel) {
-			return nil, fmt.Errorf("Python installation root outside staged prefix: %s", path)
+			return nil, fmt.Errorf("staged interpreter reported an external installation root: %s", path)
 		}
 		roots[rel] = true
 	}
