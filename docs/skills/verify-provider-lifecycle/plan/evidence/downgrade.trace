@@ -1,0 +1,22 @@
+Error: Invariant DowngradeRejected is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "parse"
+/\ built = 0
+/\ finished = FALSE
+
+State 2: <Parse line 15, col 10 to line 17, col 67 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "ignored"
+/\ built = 0
+/\ finished = FALSE
+
+31 states generated, 31 distinct states found, 29 states left on queue.
+The depth of the complete state graph search is 2.

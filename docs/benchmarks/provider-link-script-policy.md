@@ -1,0 +1,11 @@
+# Provider link-script policy
+
+RCC's Rattler helper disables Conda link scripts through `Installer::with_execute_link_scripts(false)` ([helper source](../../helper/src/main.rs); [pinned Rattler Installer API](https://github.com/conda/rattler/blob/fa471774d9975a65febae10d8405637f89d2ba85/crates/rattler/src/install/mod.rs)). Its [contract](../../helper/README.md) warns that packages requiring them may be unusable. RCC invokes micromamba create without a corresponding script prohibition ([workflow](../../conda/workflows.go)). Only trust package sources; link scripts can execute arbitrary code. Activation scripts are a separate behavior ([helper activation](../../helper/src/main.rs)).
+
+## Linux synthetic observation
+
+At RCC `2973747d10fd79240ac069c19bb81cae85a21d89`, `helper/tests/link_script_policy.py` created a local, checksum-pinned synthetic `ucx=1=0` archive with a harmless `bin/.ucx-post-link.sh` writing a marker in its prefix. The shipped micromamba 2.10.0 executable SHA-256 was `701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd`. The real helper SHA-256 was `2378e1ae31ac49cf3f23e61fdbf2307ae7be2b66339c49afacbe49cb9b1d9241`, extracted from the preserved Linux provider-defaults ZIP for CI run 46039324213 (ZIP SHA-256 `85590dc63e4098e7abe94b426aa58906cc542e8c88483d26870fadbed59d676d`). Both installed `ucx, 1, 0` with the same archive SHA-256 and retained the script and payload. Micromamba created the marker; Rattler did not.
+
+This proves the policy difference for this synthetic Linux fixture, not execution or correctness of the real UCX script. The [historical large receipt](historical-provider-workloads.md) reports matching package tuples and script presence; neither establishes equal side effects or application-level parity. Packages that need link-script effects require separate qualification. This comparison invokes the provider executables directly, not the complete RCC lifecycle; it does not establish Windows or macOS behavior, crash recovery, unlink behavior, or arbitrary package compatibility.
+
+Run locally with `python3 helper/tests/link_script_policy.py /path/to/micromamba /path/to/rcc-rattler-helper`; it creates and removes a temporary local channel and prefixes. The executable identities must be checked against the intended release inputs.

@@ -1,0 +1,32 @@
+Error: Invariant CompatiblePrefix is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ input = "provider"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {2}
+/\ phase = "parse"
+/\ built = 0
+/\ finished = FALSE
+
+State 2: <Parse line 15, col 10 to line 17, col 67 of module OrderedPlan>
+/\ input = "provider"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {2}
+/\ phase = "explicit"
+/\ built = 0
+/\ finished = FALSE
+
+State 3: <Restore line 20, col 12 to line 21, col 94 of module OrderedPlan>
+/\ input = "provider"
+/\ skipped = 2
+/\ clean = TRUE
+/\ cached = {2}
+/\ phase = "staging"
+/\ built = 2
+/\ finished = FALSE
+
+137 states generated, 131 distinct states found, 83 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 3 and the 95th percentile is 3).

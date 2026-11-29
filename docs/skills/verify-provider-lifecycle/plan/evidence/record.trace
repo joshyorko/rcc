@@ -1,0 +1,41 @@
+Error: Invariant CompleteBeforeReady is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "parse"
+/\ built = 0
+/\ finished = FALSE
+
+State 2: <Parse line 15, col 10 to line 17, col 67 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "explicit"
+/\ built = 0
+/\ finished = FALSE
+
+State 3: <Fail line 28, col 9 to line 29, col 66 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "failed"
+/\ built = 0
+/\ finished = FALSE
+
+State 4: <Record line 30, col 11 to line 31, col 86 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "ready"
+/\ built = 0
+/\ finished = FALSE
+
+227 states generated, 198 distinct states found, 83 states left on queue.
+The depth of the complete state graph search is 4.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).

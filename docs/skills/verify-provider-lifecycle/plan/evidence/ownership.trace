@@ -1,0 +1,41 @@
+Error: Invariant Ownership is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {1}
+/\ phase = "parse"
+/\ built = 0
+/\ finished = FALSE
+
+State 2: <Parse line 15, col 10 to line 17, col 67 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {1}
+/\ phase = "explicit"
+/\ built = 0
+/\ finished = FALSE
+
+State 3: <Restore line 20, col 12 to line 21, col 94 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 1
+/\ clean = TRUE
+/\ cached = {1}
+/\ phase = "staging"
+/\ built = 1
+/\ finished = FALSE
+
+State 4: <Install line 22, col 12 to line 25, col 57 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 1
+/\ clean = FALSE
+/\ cached = {1}
+/\ phase = "staging"
+/\ built = 2
+/\ finished = FALSE
+
+229 states generated, 198 distinct states found, 81 states left on queue.
+The depth of the complete state graph search is 4.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
