@@ -125,12 +125,12 @@ func retainUVArchive(l UVToolLock, source string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.CreateTemp(filepath.Dir(dest), ".archive-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(out.Name())
+	defer func() { _ = os.Remove(out.Name()) }()
 	_, err = io.Copy(out, in)
 	if err == nil {
 		err = out.Sync()
@@ -169,10 +169,10 @@ func ResolveLockedUv(l UVToolLock) (string, error) {
 		return "", err
 	}
 	archivePath := archive.Name()
+	defer func() { _ = os.Remove(archive.Name()) }()
 	if err = archive.Close(); err != nil {
 		return "", err
 	}
-	defer os.Remove(archivePath)
 	if verifyLocalUVBinding(l) == nil {
 		archivePath = uvArchivePath(l)
 	} else {
