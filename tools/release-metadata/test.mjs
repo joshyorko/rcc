@@ -258,3 +258,23 @@ test('unapproved CLI write stops before authentication/network and malformed not
   const f = fixture(); f.files[CHANGELOG] = f.files[CHANGELOG].replace('## v18.19.11\n', '## v18.19.11\n<!-- rcc-release-notes:end -->\nKeep reviewed safety text\n<!-- rcc-release-notes:start -->\n');
   await assert.rejects(plan(f), /markers are reversed/);
 });
+
+test('reviewed source and changelog select exactly the next minor', async () => {
+  const server = new Server();
+  server.f.files[VERSION] = source.replace('v18.19.11', 'v18.20.0');
+  const api = new GitHub('test-token', server.fetch.bind(server));
+  await assert.rejects(reconcile(api), /heading disagree/);
+  server.f.files[CHANGELOG] = history.replaceAll('v18.19.11', 'v18.20.0').replaceAll('v181911', 'v18200');
+  const proposal = await reconcile(api);
+  assert.equal(proposal.version, 'v18.20.0');
+  assert.equal(verifyGeneratedBranch(proposal.files).candidate, proposal.version);
+  server.f.files = proposal.files;
+  assert.equal((await reconcile(api)).status, 'PENDING_PUBLICATION');
+  const collision = new GitHub('test-token', (url, options) =>
+    url.endsWith('git/ref/tags/v18.20.0') ? { ok: true, json: async () => ({}) } : server.fetch(url, options));
+  await assert.rejects(reconcile(collision), /tag already exists/);
+  for (const version of ['v19.0.0', 'v18.21.0', 'v18.20.1', 'v18.19.12']) {
+    server.f.files[VERSION] = source.replace('v18.19.11', version);
+    await assert.rejects(reconcile(api), /Unsupported source version increment/);
+  }
+});

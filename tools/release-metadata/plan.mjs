@@ -25,6 +25,15 @@ export function sourceVersion(source) {
   check(matches.length === 1, 'Expected exactly one grouped Go backtick Version');
   return matches[0][1];
 }
+export function selectedVersion(published, current) {
+  const match = published.match(semver);
+  check(match, 'Published baseline must have a stable v-prefixed version');
+  const patch = `v${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+  const minor = `v${match[1]}.${Number(match[2]) + 1}.0`;
+  if (current === minor) return minor;
+  check(current === published || current === patch, 'Unsupported source version increment');
+  return patch;
+}
 export function filesDigest(files) {
   return digest(JSON.stringify([files[VERSION], files[CHANGELOG]]));
 }
@@ -58,17 +67,14 @@ export async function plan(snapshot) {
   check(snapshot.ancestryVerified === true && snapshot.historyComplete === true, 'Incomplete or unrelated published history');
   check(snapshot.published.draft === false && snapshot.published.prerelease === false, 'Published baseline must be a stable release');
   const published = snapshot.published.tag;
-  const match = published.match(semver);
-  check(match, 'Published baseline must have a stable v-prefixed version');
-  const next = `v${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
   const files = snapshot.files;
   const current = sourceVersion(files[VERSION]);
-  check(current === published || current === next, 'Source version is neither published nor its next patch');
+  const next = selectedVersion(published, current);
   const { prefix, blocks } = splitChangelog(files[CHANGELOG]);
   check(blocks[0].version === current, 'Source version and first changelog heading disagree');
   check(!snapshot.candidateTagExists, 'Candidate tag already exists without a matching published release');
   const state = stateFrom(files[STATE]);
-  if (state) {
+  if (state && !(state.candidate === published && current !== published)) {
     check(state.candidate === current, 'Metadata state disagrees with source version');
     if (current !== published) {
       check(state.publishedTag === published && state.publishedSha === snapshot.published.sha, 'Pending candidate has a different published baseline');
@@ -86,6 +92,7 @@ export async function plan(snapshot) {
     github: { repository: { owner: 'joshyorko', repo: 'rcc' } }, targetBranch: 'main',
     includeComponentInTag: false, skipChangelog: true,
     versioningStrategy: new AlwaysBumpPatch(),
+    releaseAs: current === next ? next.slice(1) : undefined,
     changelogSections: ['feat', 'fix', 'perf', 'deps', 'test', 'chore', 'docs', 'refactor', 'build', 'ci', 'revert', 'security'].map((type) => ({ type, section: type, hidden: false })),
   });
   const normalized = snapshot.commits.map((commit) => {
@@ -95,7 +102,7 @@ export async function plan(snapshot) {
   const commits = parseConventionalCommits(normalized);
   const latest = { sha: snapshot.published.sha, tag: TagName.parse(published), notes: '' };
   const candidate = await strategy.buildReleasePullRequest(commits, latest);
-  check(candidate && `v${candidate.version}` === next, 'Release Please did not select the next patch');
+  check(candidate && `v${candidate.version}` === next, 'Release Please selected an unexpected version');
   // Release Please owns category/commit-linked prose, never publication or state.
   const notes = await strategy.buildReleaseNotes(commits, Version.parse(next.slice(1)), TagName.parse(next), latest, snapshot.commits);
   const generated = notes.replace(/^##[^\n]*\n/, '').trim();

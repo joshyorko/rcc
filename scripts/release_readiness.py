@@ -48,11 +48,9 @@ def create_readiness(review_root, source_sha, version, run_id, manifest_sha,
     require(previous.get('draft') is False and previous.get('prerelease') is False
             and isinstance(tag, str) and re.fullmatch(r'v\d+\.\d+\.\d+', tag),
             'Previous release is not a stable published version')
-    prior_version = tuple(map(int, tag[1:].split('.')))
-    require(re.fullmatch(r'v\d+\.\d+\.\d+', version), 'Candidate version must be stable')
-    current_version = tuple(map(int, version[1:].split('.')))
-    require(current_version == (*prior_version[:2], prior_version[2] + 1),
-            'Candidate must be the next patch after the published release')
+    major, minor, patch = map(int, tag[1:].split('.'))
+    require(version in (f'v{major}.{minor}.{patch + 1}', f'v{major}.{minor + 1}.0'),
+            'Prepared source version must be the next patch or next minor after the published release')
     obj = get(f'git/ref/tags/{tag}').get('object', {})
     published_ref_object = dict(obj)
     for _ in range(5):
