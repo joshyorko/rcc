@@ -60,7 +60,11 @@ def check(binary, rcc_binary, root):
     cases = ["valid", "digest", "missing", "legacy-missing"]
     if not windows:
         cases.append("link-type")
+    # The pinned upstream cache lock starts with its persisted extraction revision.
+    revision_file = root / "cache" / "receipt-1-0.lock"
     for case in cases:
+        previous = revision_file.read_bytes()[:8]
+        assert len(previous) == 8
         (cached,) = (root / "cache").rglob(marker)
         assert not cached.samefile(root / "prefix" / marker)
         if case == "digest":
@@ -77,6 +81,8 @@ def check(binary, rcc_binary, root):
         prefix = root / ("reused-" + case)
         subprocess.run([binary], input=json.dumps(dict(request, prefix=str(prefix))),
                        text=True, check=True, timeout=150)
+        current = revision_file.read_bytes()[:8]
+        assert len(current) == 8 and (current == previous) == (case == "valid"), case
         assert (prefix / marker).read_bytes() == payload
         assert (root / "prefix" / marker).read_bytes() == payload
         assert (prefix / legacy).read_bytes() == b"legacy"
@@ -100,6 +106,8 @@ def check(binary, rcc_binary, root):
     env = dict(os.environ, ROBOCORP_HOME=str(root), RCC_UNSET_SENTINEL="inherited")
     subprocess.run([rcc_binary, "holotree", "variables", manifest, "--json"],
                    cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
+    if not windows:
+        assert (root / "rattler-cache").stat().st_mode & 0o077 == 0
     spaces = [p for p in (root/"holotree").glob("*/share/rcc-receipt")
               if (p.parents[1]/"golden-ee.yaml").is_file()]
     assert spaces and all(p.read_bytes() == b"installed\n" for p in spaces)

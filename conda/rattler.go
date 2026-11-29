@@ -43,7 +43,11 @@ func installRattlerLayer(prefix string, layer ProviderLayer) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(private) }()
-	request, err := json.Marshal(map[string]interface{}{"protocol": 1, "prefix": prefix, "cache": filepath.Join(common.Product.Home(), "rattler-cache"), "platform": platform, "network": network, "channels": channels, "packages": layer.Packages})
+	cache := filepath.Join(common.Product.Home(), "rattler-cache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return fmt.Errorf("create Rattler cache: %w", err)
+	}
+	request, err := json.Marshal(map[string]interface{}{"protocol": 1, "prefix": prefix, "cache": cache, "platform": platform, "network": network, "channels": channels, "packages": layer.Packages})
 	if err != nil {
 		return err
 	}
