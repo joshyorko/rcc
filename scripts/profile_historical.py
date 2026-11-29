@@ -10,6 +10,7 @@ import signal
 import socket
 import statistics
 import shutil
+import random
 import subprocess
 import time
 
@@ -20,10 +21,42 @@ IMPORTS = {'medium': 'import numpy,pandas,robot', 'large': 'import numpy,pandas,
            'heavy': 'import numpy,pandas,scipy,pyarrow,robot,sklearn,xgboost,lightgbm,plotly'}
 
 
+def resources(path):
+    meminfo = Path('/proc/meminfo').read_text()
+    available_kib = int(re.search(r'^MemAvailable:\s+(\d+)', meminfo, re.M)[1])
+    sample = {'available_memory_bytes': available_kib * 1024,
+              'free_disk_bytes': shutil.disk_usage(path).free}
+    cgroup = Path('/sys/fs/cgroup')
+    if (cgroup / 'memory.max').is_file():
+        limit = (cgroup / 'memory.max').read_text().strip()
+        if limit != 'max':
+            sample['cgroup_headroom_bytes'] = int(limit) - int((cgroup / 'memory.current').read_text())
+        sample['memory_events'] = (cgroup / 'memory.events').read_text().strip()
+    for kind in ('io', 'memory', 'cpu'):
+        pressure = Path('/proc/pressure') / kind
+        if pressure.is_file():
+            sample[kind + '_psi'] = pressure.read_text().strip()
+    return sample
+
+
+def pressure_reason(sample):
+    if sample['free_disk_bytes'] < 20 * 1024**3:
+        return 'less than 20 GiB free on benchmark filesystem'
+    if min(sample['available_memory_bytes'], sample.get('cgroup_headroom_bytes', 8*1024**3)) < 8*1024**3:
+        return 'less than 8 GiB memory headroom for benchmark'
+
+
+def save_receipt(output, receipt):
+    temporary = output / 'receipt.json.tmp'
+    temporary.write_text(json.dumps(receipt, indent=2) + '\n')
+    temporary.replace(output / 'receipt.json')
+
+
 def check_space(path):
-    if shutil.disk_usage(path).free < 20 * 1024**3:
-        raise RuntimeError('less than 20 GiB free on benchmark filesystem')
-    fs = subprocess.check_output(['findmnt', '-no', 'FSTYPE', '-T', str(path)], text=True).strip()
+    reason = pressure_reason(resources(path))
+    if reason:
+        raise RuntimeError(reason)
+    fs = subprocess.check_output(['stat', '-f', '-c', '%T', str(path)], text=True).strip()
     if fs == 'btrfs':
         usage = subprocess.check_output(['btrfs', 'filesystem', 'usage', '-b', str(path)], text=True)
         unallocated = re.search(r'Device unallocated:\s*(\d+)', usage)
@@ -34,17 +67,29 @@ def check_space(path):
 
 def execute(cmd, cwd, env, label):
     start = time.monotonic()
+    samples = []
+    reason = None
     with (cwd/(label+'.stdout')).open('wb') as out, (cwd/(label+'.stderr')).open('wb') as err:
         with subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=err, start_new_session=True) as proc:
             fd = os.pidfd_open(proc.pid)
             try:
-                if not select.select([fd], [], [], 3600)[0]:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                while True:
+                    sample = resources(cwd)
+                    sample['elapsed_seconds'] = round(time.monotonic() - start, 3)
+                    samples.append(sample)
+                    reason = pressure_reason(sample)
+                    if reason or sample['elapsed_seconds'] >= 3600:
+                        reason = reason or 'one-hour phase deadline'
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        break
+                    if select.select([fd], [], [], 5)[0]:
+                        break
                 _, status, usage = os.wait4(proc.pid, 0)
                 proc.returncode = os.waitstatus_to_exitcode(status)
             finally:
                 os.close(fd)
-    return {'command': cmd, 'exit': proc.returncode, 'seconds': time.monotonic()-start,
+    (cwd / (label + '.resources.json')).write_text(json.dumps(samples, indent=2)+'\n')
+    return {'stop_reason': reason, 'command': cmd, 'exit': proc.returncode, 'seconds': time.monotonic()-start,
             'user_seconds': usage.ru_utime, 'system_seconds': usage.ru_stime,
             'wait4_maxrss_kib': usage.ru_maxrss}
 
@@ -140,7 +185,7 @@ def main():
         raise ValueError('historical Robot Framework wheel digest mismatch')
     output.mkdir(parents=True, exist_ok=False)
     receipt = {'fixture': str(fixture), 'fixture_sha256': sha(fixture), 'input_commit': '2a3e1a38e4343f44a57f97a496fad0c6700d2a2d',
-               'semantics': 'reduced-channel solve; not exact record installation', 'network_interfaces':interfaces,
+        'semantics': 'reduced-channel solve; not exact record installation; private cold seeds precede randomized interleaved arms; order and RNG seed recorded', 'network_interfaces':interfaces,
                'binaries': {str(x): sha(x) for x in (baseline, candidate)}, 'samples': []}
     try:
         channel, records = prepare_profile_channel(output, cache)
@@ -162,52 +207,61 @@ def main():
                               for section in ('packages','packages.conda') for r in sub[section].values())
             receipt['semantics'] = 'all record versions and builds pinned in verified channel; RCC still invokes its solver'
         receipt['wheel_sha256'] = sha(wheel)
-        for case, binary, provider in [('baseline', baseline, None), ('micromamba', candidate, 'micromamba'), ('rattler', candidate, 'rattler')]:
-            if a.case and case not in a.case:
-                continue
+        arms = [(case, binary, provider) for case, binary, provider in
+                [('baseline', baseline, None), ('micromamba', candidate, 'micromamba'), ('rattler', candidate, 'rattler')]
+                if not a.case or case in a.case]
+        schedule = [('seed', 0, False, arm) for arm in arms]
+        for mode in (('unprofiled',) if a.skip_profiles else ('unprofiled', 'profiled')):
+            for n in range(a.runs if mode == 'unprofiled' else 1):
+                rng_seed = f'2973747:{mode}:{n}'
+                order = [(seeded, arm) for arm in arms for seeded in (False, True)]
+                random.Random(rng_seed).shuffle(order)
+                receipt.setdefault('orders', []).append({'mode': mode, 'run': n, 'rng_seed': rng_seed,
+                    'order': [f'{arm[0]}/'+('seeded' if seeded else 'cold') for seeded, arm in order]})
+                schedule.extend((mode, n, seeded, arm) for seeded, arm in order)
+        for mode, n, seeded, (case, binary, provider) in schedule:
             cache_name = 'rattler-cache' if provider == 'rattler' else 'pkgs'
             seed = output/case/'cache-seed'
-            for mode in (('unprofiled',) if a.skip_profiles else ('unprofiled','profiled')):
-                for index in range((a.runs if mode=='unprofiled' else 1)*2):
-                    n, seeded = divmod(index, 2)
-                    check_space(output)
-                    base = output/case/mode/str(n)/('seeded' if seeded else 'cold')
-                    home = base/'home'
-                    home.mkdir(parents=True)
-                    if seeded:
-                        shutil.copytree(seed, home/cache_name, symlinks=True)
-                    (home/'channel').symlink_to(channel, target_is_directory=True)
-                    (home/'wheels').symlink_to(wheels, target_is_directory=True)
-                    manifest = base/'conda.yaml'
-                    if provider:
-                        manifest.write_text('dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n    - provider: '+provider+'\n      channels: [local]\n      packages: '+json.dumps(packages)+'\n    - provider: pip\n      version: '+json.dumps(pip_version)+'\n      packages: '+json.dumps(pip)+'\n')
-                    else:
-                        manifest.write_text('channels:\n  - '+str(channel)+'\ndependencies:\n'+''.join('  - '+x+'\n' for x in packages)+'  - pip:\n'+''.join('    - '+x+'\n' for x in pip))
-                    env = dict(os.environ, HOME=str(home), ROBOCORP_HOME=str(home), TMPDIR=str(base), RCC_TELEMETRY='off',
-                               PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX='1', PIP_FIND_LINKS=str(wheels),
-                               RCC_ENDPOINT_PYPI=wheels.as_uri()+'/', PIP_CACHE_DIR=str(home/'pip-cache'))
-                    sample = {'case': case, 'mode': mode, 'run': n, 'seeded': bool(seeded), 'phases': []}
-                    receipt['samples'].append(sample)
-                    try:
-                        for phase in ('seeded-package-cache' if seeded else 'cold-package-cache', 'warm-holotree-replay'):
-                            cwd = base/phase
-                            cwd.mkdir()
-                            cmd = [str(binary)] + (['--pprof', str(cwd/'cpu.pprof')] if mode == 'profiled' else []) + ['holotree', 'variables', str(manifest), '--json', '--no-retry-build']
-                            result = execute(cmd, cwd, env, 'rcc')
-                            result['progress_seconds'] = dict(re.findall(r'Progress:\s*(\d+)/15\s+v\S+\s+([\d.]+)s',
-                                                                         (cwd/'rcc.stderr').read_text(errors='replace')))
-                            sample['phases'].append({'phase': phase, **result})
-                            (output/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
-                            if mode == 'profiled':
-                                sample['phases'][-1]['cpu_profile'] = inspect_cpu_profile(binary, cwd)
-                            if result['exit']:
-                                raise RuntimeError(f'{case}/{mode}/{n}/{phase} failed: {result["exit"]}')
-                            sample['phases'][-1]['inventory_checks'] = inventory(home, cwd, env, a.fixture)
-                        if not seed.exists():
-                            shutil.move(home/cache_name, seed)
-                    finally:
-                        shutil.rmtree(home)
-            shutil.rmtree(seed)
+            check_space(output)
+            base = output/case/mode/str(n)/('seeded' if seeded else 'cold')
+            home = base/'home'
+            home.mkdir(parents=True)
+            if seeded:
+                shutil.copytree(seed, home/cache_name, symlinks=True)
+            (home/'channel').symlink_to(channel, target_is_directory=True)
+            (home/'wheels').symlink_to(wheels, target_is_directory=True)
+            manifest = base/'conda.yaml'
+            if provider:
+                manifest.write_text('dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n    - provider: '+provider+'\n      channels: [local]\n      packages: '+json.dumps(packages)+'\n    - provider: pip\n      version: '+json.dumps(pip_version)+'\n      packages: '+json.dumps(pip)+'\n')
+            else:
+                manifest.write_text('channels:\n  - '+str(channel)+'\ndependencies:\n'+''.join('  - '+x+'\n' for x in packages)+'  - pip:\n'+''.join('    - '+x+'\n' for x in pip))
+            env = dict(os.environ, HOME=str(home), ROBOCORP_HOME=str(home), TMPDIR=str(base), RCC_TELEMETRY='off',
+                       PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX='1', PIP_FIND_LINKS=str(wheels),
+                       RCC_ENDPOINT_PYPI=wheels.as_uri()+'/', PIP_CACHE_DIR=str(home/'pip-cache'))
+            sample = {'case': case, 'mode': mode, 'run': n, 'seeded': bool(seeded), 'phases': []}
+            receipt['samples'].append(sample)
+            try:
+                for phase in ('seeded-package-cache' if seeded else 'cold-package-cache', 'warm-holotree-replay'):
+                    cwd = base/phase
+                    cwd.mkdir()
+                    cmd = [str(binary)] + (['--pprof', str(cwd/'cpu.pprof')] if mode == 'profiled' else []) + ['holotree', 'variables', str(manifest), '--json', '--no-retry-build']
+                    result = execute(cmd, cwd, env, 'rcc')
+                    result['progress_seconds'] = dict(re.findall(r'Progress:\s*(\d+)/15\s+v\S+\s+([\d.]+)s',
+                                                                 (cwd/'rcc.stderr').read_text(errors='replace')))
+                    sample['phases'].append({'phase': phase, **result})
+                    save_receipt(output, receipt)
+                    if result['exit']:
+                        raise RuntimeError(f'{case}/{mode}/{n}/{phase} failed: {result["exit"]}, {result["stop_reason"]}')
+                    if mode == 'profiled':
+                        sample['phases'][-1]['cpu_profile'] = inspect_cpu_profile(binary, cwd)
+                    sample['phases'][-1]['inventory_checks'] = inventory(home, cwd, env, a.fixture)
+                if mode == 'seed':
+                    shutil.move(home/cache_name, seed)
+            finally:
+                shutil.rmtree(home)
+
+        for case, _, _ in arms:
+            shutil.rmtree(output/case/'cache-seed')
     except Exception as exc:
         receipt['failure'] = str(exc)
         raise
@@ -219,11 +273,7 @@ def main():
                 if 'inventory_checks' in phase:
                     groups.setdefault(key, []).append(phase['seconds'])
         receipt['ranges'] = {k: {'n': len(v), 'min': min(v), 'median': statistics.median(v), 'max': max(v)} for k, v in groups.items()}
-        (output/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
-        if (output/'channel').exists():
-            shutil.rmtree(output/'channel')
-        for seed in output.glob('*/cache-seed'):
-            shutil.rmtree(seed)
+        save_receipt(output, receipt)
 
 
 if __name__ == '__main__':

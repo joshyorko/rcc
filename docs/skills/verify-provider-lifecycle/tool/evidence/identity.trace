@@ -1,0 +1,49 @@
+Error: Invariant SameIdentity is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 2: <Check line 36, col 10 to line 38, col 81 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = TRUE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 3: <ReplaceSameContent line 34, col 23 to line 35, col 99 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 1
+/\ verified = TRUE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 4: <Admit line 39, col 10 to line 41, col 106 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 1
+/\ verified = TRUE
+/\ admitted = TRUE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+363 states generated, 155 distinct states found, 106 states left on queue.
+The depth of the complete state graph search is 4.
+The average outdegree of the complete state graph is 3 (minimum is 0, the maximum 9 and the 95th percentile is 9).

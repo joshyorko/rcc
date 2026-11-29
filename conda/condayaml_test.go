@@ -122,6 +122,49 @@ func TestProviderPlanNormalizationAndCumulativeKeys(t *testing.T) {
 	}
 }
 
+func TestProviderIdentityChangesFromFirstAffectedLayer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		first  int
+		change func(*conda.ProviderLayer)
+	}{
+		{"engine version", 0, func(l *conda.ProviderLayer) { l.Version = "2.10.1" }},
+		{"helper digest", 0, func(l *conda.ProviderLayer) { l.NativeToolPin.SHA256 = strings.Repeat("b", 64) }},
+		{"channel", 0, func(l *conda.ProviderLayer) { l.Channels = []string{"other"} }},
+		{"index policy", 1, func(l *conda.ProviderLayer) { l.Policy = "different" }},
+		{"task package", 1, func(l *conda.ProviderLayer) { l.Packages = []string{"other==1"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := conda.Environment{ProviderPlan: &conda.ProviderPlan{Layers: []conda.ProviderLayer{
+				{Provider: "micromamba", Version: "2.10.0", Channels: []string{"local"}, NativeToolPin: &conda.NativeToolPin{Version: "2.10.0", SHA256: strings.Repeat("a", 64)}},
+				{Provider: "pip", Version: "25.0.1", Packages: []string{"demo==1"}},
+			}}}
+			before, err := env.ProviderLayerKeys()
+			if err != nil {
+				t.Fatal(err)
+			}
+			original, err := env.AsYaml()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(&env.ProviderPlan.Layers[tc.first])
+			after, err := env.ProviderLayerKeys()
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := env.AsYaml()
+			if err != nil || original == updated {
+				t.Fatalf("full blueprint failed to distinguish change: %v", err)
+			}
+			for i := range before {
+				if (before[i] == after[i]) != (i < tc.first) {
+					t.Fatalf("unexpected cache identity at layer %d", i)
+				}
+			}
+		})
+	}
+}
+
 func TestProviderPlanRejectsUnsupportedSchemaAndMissingIdentity(t *testing.T) {
 	if _, err := conda.ReadPackageCondaYamlFromContents([]byte("rcc:\n  schema-version: 2\n  layers: []\n"), "package.yaml", false); err == nil {
 		t.Fatal("unsupported schema accepted")

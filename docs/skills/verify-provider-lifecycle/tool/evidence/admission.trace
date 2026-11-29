@@ -1,0 +1,26 @@
+Error: Invariant SafeAdmission is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 2: <Admit line 39, col 10 to line 41, col 106 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = TRUE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+11 states generated, 11 distinct states found, 9 states left on queue.
+The depth of the complete state graph search is 2.

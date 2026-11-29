@@ -1,0 +1,21 @@
+---
+title: "Provider admission and executable publication"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks SingleWriter
+    lg1: Path to the SingleWriter bug
+  }
+  class lg0 breaks
+  class lg1 bugPath
+  s0: holders []#59; temp {"A"#58;"empty","B"#58;"empty"}#59; published old#59; admitted false#59; link false#59; identity 0/0
+  s1: holders ["A"]#59; temp {"A"#58;"empty","B"#58;"empty"}#59; published old#59; admitted false#59; link false#59; identity 0/0
+  s2: holders ["A","B"]#59; temp {"A"#58;"empty","B"#58;"empty"}#59; published old#59; admitted false#59; link false#59; identity 0/0
+  [*] --> s0
+  s0 --> s1: Acquire
+  s1 --> s2: Acquire
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 bugPath
+  class s1 bugPath
+  class s2 breaks
+  class s2 bugPath
