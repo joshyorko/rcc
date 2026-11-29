@@ -2,7 +2,7 @@
 
 This bounded model has two writers, an exclusive holder set, partial/verified/stale temporary states, retry after crash, and a rename that publishes only verified content. Admission requires validity, version, digest, protocol, non-symlink and unchanged identity. Identity is distinct from content: equal bytes can have a different file identity, including on Windows. The model abstracts these checks as booleans; it does not prove syscall atomicity, durability or platform behavior. It combines related contracts rather than claiming one implementation performs all checks.
 
-Source anchors: `conda/verified_executable.go:15` validates file type, identity and digest; `:34` locks, writes, verifies and renames; `conda/verified_executable_test.go:44` exercises interrupted-writer retry; `conda/provider_ownership.go:82` compares identity as well as digest; `conda/provider_runtime.go:111` checks versions; `conda/provider_schema.go:186` checks schema version.
+Source anchors are `verifiedExecutable` and `publishExecutable` in `conda/verified_executable.go`, `TestPublishExecutableCrashPreservesOldDestinationAndRetries` in `conda/verified_executable_test.go`, and `verifyProviderOwnership` in `conda/provider_ownership.go`. Provider version and schema checks are in `runProviderLayer` and `providerPlanYaml.validate`.
 
 The independent fault configurations `lock`, `publish`, `admission`, and `identity` each violate their respective invariant. Retained counterexamples and shortest-path charts are in `evidence/`; the complete graph exceeds the statechart budget.
 

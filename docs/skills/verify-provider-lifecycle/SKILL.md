@@ -39,4 +39,4 @@ Use the real [native mixed-install fixture](../../../helper/tests/native_mixed.p
 
 ## Synchronization
 
-Runtime source anchors inspected at `2973747d10fd79240ac069c19bb81cae85a21d89`. After changes, replay each affected checker and test. For released-reader or native OS claims, retain the matching binary or hosted native receipt before advancing the anchor.
+The source bindings, nine checker triplets, and Linux runtime regressions were verified at `050ee482bc7c454343321c668c7b2dfe1c1fb4f0`. The preceding five-platform receipts are for `2973747d10fd79240ac069c19bb81cae85a21d89`. After changes, replay each affected checker and test. For released-reader or native OS claims, retain the matching binary or hosted native receipt before advancing the anchor.
