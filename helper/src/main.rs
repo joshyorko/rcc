@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use rattler::install::{ExternalSymlinkPolicy, Installer, LinkOptions};
-use rattler_cache::package_cache::PackageCache;
+use rattler_cache::{package_cache::PackageCache, validation::ValidationMode};
 use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, PrefixRecord, RepoData, Subdir};
 use rattler_repodata_gateway::{ChannelConfig as GatewayChannelConfig, Gateway, SourceConfig};
 use rattler_solve::{ChannelPriority, SolverImpl, SolverTask, resolvo::Solver};
@@ -62,6 +62,22 @@ struct NetworkPolicy {
     ca_bundle_pem: Option<String>,
     proxy_url: Option<String>,
     authorization: Option<String>,
+}
+
+fn verified_package_cache(path: PathBuf) -> PackageCache {
+    PackageCache::new_layered([path], false, ValidationMode::Full)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracted_package_cache_uses_full_validation() {
+        let cache = verified_package_cache(PathBuf::from("fixture-cache"));
+        assert_eq!(cache.layers().len(), 1);
+        assert_eq!(cache.layers()[0].validation_mode(), ValidationMode::Full);
+    }
 }
 
 #[tokio::main]
@@ -358,7 +374,7 @@ async fn run() -> Result<()> {
             allow_symbolic_links: None,
             allow_ref_links: Some(false),
         })
-        .with_package_cache(PackageCache::new(request.cache))
+        .with_package_cache(verified_package_cache(request.cache))
         .with_target_platform(platform)
         .with_installed_packages(installed)
         .with_requested_specs(specs)
