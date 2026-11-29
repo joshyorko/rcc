@@ -65,6 +65,21 @@ def check(binary, rcc_binary, root):
         assert activation.get("RCC_UNSET_SENTINEL") == "", activation.keys()
     assert any("name: receipt" in (p.parents[1]/"golden-ee.yaml").read_text() for p in spaces)
     print(json.dumps({"materialized": True, "inventory": "receipt", "platform": target}))
+    # A provider layer may be cached before post-install. Only a complete
+    # build may satisfy the final blueprint when all building is disabled.
+    command = [rcc_binary, "holotree", "variables", manifest, "--json", "--no-retry-build"]
+    subprocess.run([*command, "--no-build"], cwd=root, env=env, check=True,
+                   capture_output=True, timeout=150)
+    unavailable = "rcc-qualification-absent-post-install"
+    with manifest.open("a") as stream:
+        stream.write(f"rccPostInstall: [{unavailable}]\n")
+    failed = subprocess.run(command, cwd=root, env=env, capture_output=True,
+                            text=True, timeout=150)
+    assert failed.returncode and unavailable in failed.stderr, failed.stderr
+    lookup = subprocess.run([*command, "--no-build"], cwd=root, env=env,
+                            capture_output=True, text=True, timeout=150)
+    assert lookup.returncode and "could not be found from hololib cache" in lookup.stderr, lookup.stderr
+    print(json.dumps({"failed_final_blueprint_absent": True, "platform": target}))
 
 
 if __name__ == "__main__":
