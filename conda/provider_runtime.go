@@ -16,6 +16,18 @@ func providerInput(content []byte) (string, error) {
 	return providerInputNamed("rcc-provider-*", content)
 }
 
+func selectedProviderUV(layer ProviderLayer, prefix string) (string, error) {
+	version, _, _, hasDefault := blobs.ProviderDefaultInfo("uv")
+	if layer.ToolLock != nil || (hasDefault && version == layer.Version) {
+		return providerExecutable(layer)
+	}
+	uv, ok := FindUv(prefix)
+	if !ok || UvVersion(uv) != layer.Version {
+		return "", fmt.Errorf("requires staged uv %s", layer.Version)
+	}
+	return uv, nil
+}
+
 func providerInputNamed(pattern string, content []byte) (string, error) {
 	file, err := os.CreateTemp("", pattern)
 	if err != nil {
@@ -88,23 +100,15 @@ func runProviderLayer(layer ProviderLayer, key, prefix string, output io.Writer,
 		}
 		installer := pipLayer
 		var version string
-		uvVersion, _, _, hasDefault := blobs.ProviderDefaultInfo("uv")
-		if layer.Provider == "uv" && (layer.ToolLock != nil || (hasDefault && uvVersion == layer.Version)) {
-			bin, err := providerExecutable(layer)
+		if layer.Provider == "uv" {
+			uv, err := selectedProviderUV(layer, prefix)
 			if err != nil {
 				return false, "", err
 			}
-			version = UvVersion(bin)
-			installer = func(key, file, prefix string, watch fmt.Stringer, output io.Writer) (bool, bool, bool, string) {
-				return uvNativePipLayer(key, file, prefix, bin, watch, output)
-			}
-		} else if layer.Provider == "uv" {
-			uv, ok := FindUv(prefix)
-			if !ok {
-				return false, "", fmt.Errorf("staged uv is missing")
-			}
 			version = UvVersion(uv)
-			installer = uvLayer
+			installer = func(key, file, prefix string, watch fmt.Stringer, output io.Writer) (bool, bool, bool, string) {
+				return uvNativePipLayer(key, file, prefix, uv, watch, output)
+			}
 		} else {
 			version = PipVersion(python)
 		}

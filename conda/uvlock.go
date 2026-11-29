@@ -41,11 +41,22 @@ func VerifyUvArchive(pin UvArchivePin, archive string) error {
 	if err != nil || len(expected) != sha256.Size {
 		return fmt.Errorf("uv pin requires a SHA-256 digest")
 	}
-	f, err := os.Open(archive)
+	info, err := os.Lstat(archive)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("uv archive must be a regular file")
+	}
+	f, err := openNativeToolSource(archive)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return fmt.Errorf("uv archive changed while opening")
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return err

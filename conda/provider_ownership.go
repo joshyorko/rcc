@@ -1,6 +1,7 @@
 package conda
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -114,6 +115,27 @@ func verifyProviderOwnership(root string, before map[string]providerFile) error 
 			return fmt.Errorf("new symlink escapes prefix: %s", path)
 		}
 	}
+	owned, err := condaOwnedPackages(root)
+	if err != nil {
+		return err
+	}
+	for path := range after {
+		if _, existed := before[path]; existed {
+			continue
+		}
+		lower := strings.ToLower(filepath.Base(path))
+		if strings.HasSuffix(lower, ".dist-info") || strings.HasSuffix(lower, ".egg-info") {
+			names, err := installedProviderNames(filepath.Join(root, path))
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				if owned[name] {
+					return fmt.Errorf("PyPI installed package %s collides with an existing Conda package", name)
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -128,11 +150,11 @@ func providerPackageName(requirement string) string {
 	return providerNameSeparator.ReplaceAllString(strings.ToLower(name), "-")
 }
 
-func checkProviderCollisions(root string, packages []string) error {
+func condaOwnedPackages(root string) (map[string]bool, error) {
 	owned := map[string]bool{}
 	entries, err := os.ReadDir(filepath.Join(root, "conda-meta"))
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return nil, err
 	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
@@ -140,34 +162,38 @@ func checkProviderCollisions(root string, packages []string) error {
 		}
 		data, err := os.ReadFile(filepath.Join(root, "conda-meta", entry.Name()))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var meta struct {
 			Name string `json:"name"`
 		}
 		if err = json.Unmarshal(data, &meta); err != nil {
-			return err
+			return nil, err
 		}
 		if meta.Name != "" {
 			owned[providerPackageName(meta.Name)] = true
 		}
+	}
+	return owned, nil
+}
+
+func checkProviderCollisions(root string, packages []string) error {
+	owned, err := condaOwnedPackages(root)
+	if err != nil {
+		return err
 	}
 	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		lower := strings.ToLower(entry.Name())
-		for _, suffix := range []string{".dist-info", ".egg-info"} {
-			if strings.HasSuffix(lower, suffix) {
-				stem := strings.TrimSuffix(lower, suffix)
-				name := stem
-				for i := 1; i+1 < len(stem); i++ {
-					if stem[i] == '-' && stem[i+1] >= '0' && stem[i+1] <= '9' {
-						name = stem[:i]
-						break
-					}
-				}
-				owned[providerPackageName(name)] = true
+		if strings.HasSuffix(lower, ".dist-info") || strings.HasSuffix(lower, ".egg-info") {
+			names, err := installedProviderNames(path)
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				owned[name] = true
 			}
 		}
 		return nil
@@ -183,4 +209,56 @@ func checkProviderCollisions(root string, packages []string) error {
 		owned[name] = true
 	}
 	return nil
+}
+
+// Prefer the declared distribution name. Legacy records without metadata are
+// ambiguous, so protect every plausible name rather than guessing a version boundary.
+func installedProviderNames(path string) ([]string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	metadata := path
+	if info.IsDir() {
+		metadata = filepath.Join(path, "METADATA")
+		if strings.HasSuffix(strings.ToLower(path), ".egg-info") {
+			metadata = filepath.Join(path, "PKG-INFO")
+		}
+	}
+	f, err := os.Open(metadata)
+	if err == nil {
+		scanner := bufio.NewScanner(f)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				break
+			}
+			if strings.HasPrefix(strings.ToLower(line), "name:") {
+				name := strings.TrimSpace(line[len("name:"):])
+				if name != "" {
+					_ = f.Close()
+					return []string{providerPackageName(name)}, nil
+				}
+			}
+		}
+		scanErr := scanner.Err()
+		closeErr := f.Close()
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	stem := filepath.Base(path)
+	stem = stem[:len(stem)-len(filepath.Ext(stem))]
+	names := []string{providerPackageName(stem)}
+	for i := 1; i+1 < len(stem); i++ {
+		if stem[i] == '-' && stem[i+1] >= '0' && stem[i+1] <= '9' {
+			names = append(names, providerPackageName(stem[:i]))
+		}
+	}
+	return names, nil
 }

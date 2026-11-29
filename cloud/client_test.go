@@ -67,6 +67,29 @@ func TestDownloadTimeoutCoversStalledBody(t *testing.T) {
 	}
 }
 
+func TestDownloadLimitPreservesDestination(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("12345"))
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "archive")
+	if err := os.WriteFile(dest, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cloud.DownloadWithLimit(server.URL, dest, time.Second, 4); err == nil {
+		t.Fatal("expected size limit error")
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != "original" {
+		t.Fatalf("destination: %q, %v", got, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("temporary files: %v, %v", entries, err)
+	}
+}
+
 func TestDownloadPreservesExistingDestinationOnHTTPError(t *testing.T) {
 	assertDownloadFailurePreservesDestination(t, func(response http.ResponseWriter, request *http.Request) {
 		http.Error(response, "failed", http.StatusInternalServerError)

@@ -232,6 +232,12 @@ func (e *DownloadStatusError) Error() string {
 
 // DownloadWithTimeout applies the deadline through the last response-body read.
 func DownloadWithTimeout(url, filename string, timeout time.Duration) error {
+	return DownloadWithLimit(url, filename, timeout, 0)
+}
+
+// DownloadWithLimit bounds response bytes while retaining the whole-request deadline.
+// A zero limit leaves the transfer unbounded.
+func DownloadWithLimit(url, filename string, timeout time.Duration, limit int64) error {
 	common.Timeline("start %s download", filename)
 	defer common.Timeline("done %s download", filename)
 
@@ -269,9 +275,16 @@ func DownloadWithTimeout(url, filename string, timeout time.Duration) error {
 
 	common.Debug("Downloading %s <%s> -> %s", url, response.Status, filename)
 
-	bytecount, err := io.Copy(many, response.Body)
+	var body io.Reader = response.Body
+	if limit > 0 {
+		body = io.LimitReader(body, limit+1)
+	}
+	bytecount, err := io.Copy(many, body)
 	if err != nil {
 		return err
+	}
+	if limit > 0 && bytecount > limit {
+		return fmt.Errorf("download exceeds size limit of %d bytes", limit)
 	}
 
 	common.Timeline("downloaded %d bytes to %s", bytecount, filename)

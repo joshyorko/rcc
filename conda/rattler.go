@@ -25,6 +25,7 @@ import (
 var rattlerHelperSHA256 string
 
 func installRattlerLayer(prefix string, layer ProviderLayer) error {
+	common.Log("Rattler disables Conda link scripts; use micromamba for packages that require them.")
 	verified, err := providerExecutable(layer)
 	if err != nil {
 		return err

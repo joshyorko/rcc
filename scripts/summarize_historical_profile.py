@@ -63,10 +63,13 @@ def summarize(root):
                 slot = groups.setdefault('/'.join([sample['case'], origin, phase['phase']]), {})
                 for field in ('seconds', 'user_seconds', 'system_seconds', 'wait4_maxrss_kib'):
                     slot.setdefault(field, []).append(phase[field])
-                progress = {int(k):float(v) for k,v in phase['progress_seconds'].items()}
-                for n in sorted(progress):
-                    if n-1 in progress:
-                        slot.setdefault(f'progress_{n-1}_to_{n}_seconds', []).append(progress[n]-progress[n-1])
+                previous = None
+                progress = re.findall(r'Progress:\s*(\d+)/15\s+v\S+\s+([\d.]+)s',
+                                      (directory / 'rcc.stderr').read_text(errors='replace'))
+                for step, delta in progress:
+                    if previous is not None:
+                        slot.setdefault(f'progress_{previous}_to_{step}_seconds', []).append(float(delta))
+                    previous = step
     for entry in inventory.values():
         for field in ('file_counts','file_bytes'):
             entry[field] = spread(entry[field])

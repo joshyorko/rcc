@@ -625,6 +625,27 @@ func newLiveInternal(yaml, condaYaml, requirementsText, key string, force, fresh
 	for _, line := range LoadActivationEnvironment(targetFolder) {
 		fmt.Fprintf(planWriter, "%s\n", line)
 	}
+	var selectedUV string
+	if finalEnv.ProviderPlan != nil {
+		for i := len(finalEnv.ProviderPlan.Layers) - 1; i > 0; i-- {
+			layer := finalEnv.ProviderPlan.Layers[i]
+			if layer.Provider == "pip" {
+				break
+			}
+			if layer.Provider == "uv" {
+				selectedUV, err = selectedProviderUV(layer, targetFolder)
+				if err != nil {
+					common.Log("Provider UV: %v", err)
+					return false, true
+				}
+				python, err = stagedTargetPython(targetFolder)
+				if err != nil {
+					return false, true
+				}
+				break
+			}
+		}
+	}
 	if finalEnv.ProviderPlan != nil && finalEnv.ProviderPlan.Layers[0].Provider == "uv-runtime" {
 		owner := finalEnv.ProviderPlan.Layers[0]
 		uv, resolveErr := providerExecutable(owner)
@@ -638,9 +659,9 @@ func newLiveInternal(yaml, condaYaml, requirementsText, key string, force, fresh
 		err = goldenMasterUvNative(targetFolder, uv, interpreter)
 	} else if finalEnv.ProviderPlan != nil {
 		if finalEnv.ProviderPlan.Layers[0].Provider == "rattler" {
-			err = goldenMasterWithCondaCommand(targetFolder, pipUsed, ownerBinary, "list", targetFolder)
+			err = goldenMasterWithCondaAndUV(targetFolder, pipUsed, selectedUV, python, ownerBinary, "list", targetFolder)
 		} else {
-			err = goldenMasterWithMicromamba(targetFolder, pipUsed, ownerBinary)
+			err = goldenMasterWithCondaAndUV(targetFolder, pipUsed, selectedUV, python, ownerBinary, "list", "--json")
 		}
 	} else {
 		err = goldenMaster(targetFolder, pipUsed)
@@ -657,7 +678,15 @@ func newLiveInternal(yaml, condaYaml, requirementsText, key string, force, fresh
 		pipCommand := common.NewCommander(python, "-m", "pip", "check", "--no-color")
 		pipCommand.ConditionalFlag(common.VerboseEnvironmentBuilding(), "--verbose")
 		common.Debug("===  pip check phase ===")
-		code, err := LiveExecution(planWriter, targetFolder, pipCommand.CLI()...)
+		var code int
+		var err error
+		if selectedUV != "" {
+			check := common.NewCommander(uvPipCheckCommand(selectedUV, python, targetFolder)...)
+			check.ConditionalFlag(common.VerboseEnvironmentBuilding(), "--verbose")
+			code, err = uvLiveExecution(planWriter, targetFolder, check.CLI()...)
+		} else {
+			code, err = LiveExecution(planWriter, targetFolder, pipCommand.CLI()...)
+		}
 		if err != nil || code != 0 {
 			cloud.InternalBackgroundMetric(common.ControllerIdentity(), "rcc.env.fatal.pipcheck", fmt.Sprintf("%d_%x", code, code))
 			common.Timeline("pip check fail.")

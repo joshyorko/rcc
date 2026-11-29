@@ -91,6 +91,62 @@ func uvLockValid(l UVToolLock) error {
 	return nil
 }
 
+func uvArchivePath(l UVToolLock) string {
+	return filepath.Join(common.UvBinaryCache(), "archives", l.ArchiveSHA256)
+}
+
+// verifyLocalUVBinding derives the executable digest from the admitted archive
+// before any executable selected by a receipt is run.
+func verifyLocalUVBinding(l UVToolLock) error {
+	archive := uvArchivePath(l)
+	if err := VerifyUvArchive(UvArchivePin{l.Version, l.Target, l.ArchiveSHA256}, archive); err != nil {
+		return err
+	}
+	name := "uv"
+	if runtime.GOOS == "windows" {
+		name = "uv.exe"
+	}
+	h := sha256.New()
+	if err := extractLockedUv(archive, l.Target, name, h); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != l.BinarySHA256 {
+		return fmt.Errorf("uv receipt executable does not match admitted archive")
+	}
+	return nil
+}
+
+func retainUVArchive(l UVToolLock, source string) error {
+	dest := uvArchivePath(l)
+	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+		return err
+	}
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.CreateTemp(filepath.Dir(dest), ".archive-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if e := out.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	if err = VerifyUvArchive(UvArchivePin{l.Version, l.Target, l.ArchiveSHA256}, out.Name()); err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), dest)
+}
+
 // ResolveLockedUv verifies a warm cache entry or recovers it from the configured mirror.
 func ResolveLockedUv(l UVToolLock) (string, error) {
 	if err := uvLockValid(l); err != nil {
@@ -116,10 +172,14 @@ func ResolveLockedUv(l UVToolLock) (string, error) {
 	if err = archive.Close(); err != nil {
 		return "", err
 	}
-	defer func() { _ = os.Remove(archivePath) }()
-	url := strings.TrimRight(settings.Global.UvReleasesURL(), "/") + "/" + l.Version + "/" + uvAsset(l.Target)
-	if err = downloadUvArchive(url, archivePath); err != nil {
-		return "", err
+	defer os.Remove(archivePath)
+	if verifyLocalUVBinding(l) == nil {
+		archivePath = uvArchivePath(l)
+	} else {
+		url := strings.TrimRight(settings.Global.UvReleasesURL(), "/") + "/" + l.Version + "/" + uvAsset(l.Target)
+		if err = downloadUvArchive(url, archivePath); err != nil {
+			return "", err
+		}
 	}
 	if err = VerifyUvArchive(UvArchivePin{Version: l.Version, Target: l.Target, SHA256: l.ArchiveSHA256}, archivePath); err != nil {
 		return "", err
@@ -261,6 +321,9 @@ func CreateUVToolLock(version string) (UVToolLock, error) {
 	if err = VerifyUvArchive(UvArchivePin{l.Version, l.Target, l.ArchiveSHA256}, archive); err != nil {
 		return UVToolLock{}, err
 	}
+	if err = retainUVArchive(l, archive); err != nil {
+		return UVToolLock{}, err
+	}
 	binary, err := os.CreateTemp(dir, "binary-*")
 	if err != nil {
 		return UVToolLock{}, err
@@ -292,13 +355,14 @@ func CreateUVToolLock(version string) (UVToolLock, error) {
 
 func downloadUvArchive(url, path string) error {
 	const timeout = 30 * time.Second
-	err := cloud.DownloadWithTimeout(url, path, timeout)
+	const maxArchiveBytes = 256 << 20
+	err := cloud.DownloadWithLimit(url, path, timeout, maxArchiveBytes)
 	var status *cloud.DownloadStatusError
 	var network net.Error
 	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
 		(errors.As(err, &network) && network.Timeout()) ||
 		(errors.As(err, &status) && (status.StatusCode == 408 || status.StatusCode == 429 || status.StatusCode >= 500)) {
-		return cloud.DownloadWithTimeout(url, path, timeout)
+		return cloud.DownloadWithLimit(url, path, timeout, maxArchiveBytes)
 	}
 	return err
 }

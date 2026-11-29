@@ -28,16 +28,18 @@ func MustUv(version string) bool {
 	target := UvBinaryPath(version)
 	if v, d, n, ok := blobs.ProviderDefaultInfo("uv"); ok && version == v {
 		if verifiedExecutable(target, d, n) {
-			return true
+			return UvVersion(target) == version
 		}
 		src, err := embeddedTool("uv")
-		return err == nil && publishUvFile(target, d, src) == nil
+		return err == nil && publishUvFile(target, d, src) == nil && UvVersion(target) == version
 	}
 	lockPath := target + ".lock.json"
 	body, err := os.ReadFile(lockPath)
 	var pin UVToolLock
+	created := false
 	if os.IsNotExist(err) {
 		pin, err = CreateUVToolLock(version)
+		created = err == nil
 		if err == nil {
 			body, err = json.Marshal(pin)
 			if err == nil {
@@ -47,18 +49,26 @@ func MustUv(version string) bool {
 	} else if err == nil {
 		err = json.Unmarshal(body, &pin)
 	}
-	if err == nil {
+	if err == nil && !created {
+		if digest, pinnedErr := uvReleaseDigest(version, uvAsset(pin.Target), ""); pinnedErr == nil && digest != pin.ArchiveSHA256 {
+			err = fmt.Errorf("receipt conflicts with official uv archive digest")
+		}
+	}
+	if err == nil && !created {
 		err = uvLockValid(pin)
 	}
 	if err == nil && pin.Version != version {
 		err = fmt.Errorf("receipt selects version %s", pin.Version)
+	}
+	if err == nil && !created {
+		err = verifyLocalUVBinding(pin)
 	}
 	if err != nil {
 		common.Log("Could not verify uv %s release pin: %v", version, err)
 		return false
 	}
 	if info, err := os.Lstat(target); err == nil && verifiedExecutable(target, pin.BinarySHA256, info.Size()) {
-		return true
+		return UvVersion(target) == version
 	}
 	source, err := ResolveLockedUv(pin)
 	if err == nil {

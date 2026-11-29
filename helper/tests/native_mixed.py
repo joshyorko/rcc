@@ -18,6 +18,15 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def prepare_no_pip_channel(channel, records, target):
+    """Omit the channel's injected pip requirement for the pip-free qualification."""
+    for kind in ("packages", "packages.conda"):
+        for record in records[target][kind].values():
+            if record["name"] == "python":
+                record["depends"] = [dep for dep in record["depends"] if dep.split()[0] != "pip"]
+    (channel / target / "repodata.json").write_text(json.dumps(records[target]))
+
+
 def main(helper, rcc_binary, cache, artifact=False):
     target = {("Linux", "x86_64"): "linux-64", ("Linux", "aarch64"): "linux-aarch64",
               ("Darwin", "arm64"): "osx-arm64", ("Darwin", "x86_64"): "osx-64",
@@ -29,9 +38,14 @@ def main(helper, rcc_binary, cache, artifact=False):
             home = root / "home"
             wheels = home / "wheels"
             wheels.mkdir(parents=True)
-            _, records = prepare_profile_channel(home, cache, target)
+            channel, records = prepare_profile_channel(home, cache, target)
             if not any(records[target][key] for key in ("packages", "packages.conda")):
                 raise RuntimeError(f"no verified archives for {target}")
+            if pypi == "uv":
+                prepare_no_pip_channel(channel, records, target)
+                if conda == "micromamba":
+                    # Micromamba otherwise injects pip even when the archive does not.
+                    (home / "micromambarc").write_text("add_pip_as_python_dependency: false\n")
             dist = "provider_receipt-1.0.dist-info"
             wheel_path = wheels / "provider_receipt-1.0-py3-none-any.whl"
             with zipfile.ZipFile(wheel_path, "w") as wheel:
@@ -42,7 +56,7 @@ def main(helper, rcc_binary, cache, artifact=False):
                 for name, body in files.items():
                     wheel.writestr(name, body)
             manifest = root / "package.yaml"
-            packages = "python=3.12.15, pip=25.0.1, zlib=1.3.2"
+            packages = "python=3.12.15, zlib=1.3.2" + (", pip=25.0.1" if pypi == "pip" else "")
             manifest.write_text(
                 "dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n"
                 f"    - provider: {conda}\n      channels: [local]\n      packages: [{packages}]\n"
@@ -51,7 +65,7 @@ def main(helper, rcc_binary, cache, artifact=False):
                        RCC_ENDPOINT_PYPI=wheels.as_uri()+"/", UV_NO_INDEX="1",
                        PIP_FIND_LINKS=str(wheels), UV_FIND_LINKS=str(wheels))
             proc = subprocess.run([str(rcc_binary), "holotree", "variables", str(manifest), "--json",
-                                   "--no-retry-build"], env=env, text=True, capture_output=True, timeout=600)
+                                   "--no-retry-build", "--strict"], env=env, text=True, capture_output=True, timeout=600)
             if proc.returncode:
                 raise RuntimeError(f"{conda}->{pypi} failed: {proc.stdout}\n{proc.stderr}")
             activation = {entry["key"]: entry["value"] for entry in json.loads(proc.stdout)}
@@ -62,18 +76,22 @@ def main(helper, rcc_binary, cache, artifact=False):
                 raise RuntimeError(f"interpreter containment failed: holotree={holotree}, prefix={prefix}, python={python}")
             probe = """
 import json, platform, sys, zlib
-from importlib.metadata import version
+from importlib.metadata import version, PackageNotFoundError
 import provider_receipt
 assert provider_receipt.value == 306
+try:
+    pip_version = version('pip')
+except PackageNotFoundError:
+    pip_version = None
 print(json.dumps(dict(python=sys.executable, pythonVersion=platform.python_version(),
-                      pipVersion=version('pip'), zlibVersion=zlib.ZLIB_RUNTIME_VERSION)))
+                      pipVersion=pip_version, zlibVersion=zlib.ZLIB_RUNTIME_VERSION)))
 """
             check = subprocess.run([str(python), "-I", "-c", probe],
                                    env={**env, **activation}, text=True, capture_output=True, check=True)
             runtime = json.loads(check.stdout)
             if not Path(runtime["python"]).resolve(strict=True).is_relative_to(prefix):
                 raise RuntimeError(f"staged Python launched an interpreter outside {prefix}")
-            assert (runtime["pythonVersion"], runtime["pipVersion"], runtime["zlibVersion"]) == ("3.12.15", "25.0.1", "1.3.2"), runtime
+            assert (runtime["pythonVersion"], runtime["pipVersion"], runtime["zlibVersion"]) == ("3.12.15", "25.0.1" if pypi == "pip" else None, "1.3.2"), runtime
             if "provider-receipt" not in (prefix / "golden-ee.yaml").read_text():
                 raise RuntimeError(f"{conda}->{pypi}: wheel absent from environment inventory")
             if artifact:

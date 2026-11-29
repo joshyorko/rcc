@@ -69,3 +69,51 @@ func TestProviderPackageCollision(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProviderInstalledMetadataNames(t *testing.T) {
+	p := t.TempDir()
+	dir := filepath.Join(p, "My_Package_2-1.0.DIST-INFO")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "METADATA"), []byte("Metadata-Version: 2.1\nName: My-Package-2\n\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkProviderCollisions(p, []string{"my_package_2"}); err == nil {
+		t.Fatal("missed declared distribution name")
+	}
+	if err := checkProviderCollisions(p, []string{"my-package"}); err != nil {
+		t.Fatalf("used ambiguous filename despite metadata: %v", err)
+	}
+	legacy := filepath.Join(p, "legacy-2-tools-1.0.egg-info")
+	if err := os.Mkdir(legacy, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkProviderCollisions(p, []string{"legacy-2-tools"}); err == nil {
+		t.Fatal("missed legacy name")
+	}
+}
+
+func TestProviderIndirectCondaCollision(t *testing.T) {
+	p := t.TempDir()
+	if err := os.Mkdir(filepath.Join(p, "conda-meta"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p, "conda-meta", "pkg.json"), []byte(`{"name":"indirect-package-2"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshotProviderFiles(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(p, "Indirect_Package_2-1.0.dist-info")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "METADATA"), []byte("Name: Indirect-Package-2\n\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyProviderOwnership(p, before); err == nil {
+		t.Fatal("missed indirect Conda collision")
+	}
+}

@@ -357,6 +357,9 @@ func freezeProviderPlan(plan *ProviderPlan, fixed dependencies) (*ProviderPlan, 
 	same := true
 	for i, layer := range plan.Layers {
 		result.Layers[i] = layer
+		// Resolution policy is internal cache identity, not user-authored
+		// environment configuration. Frozen output must resolve it again.
+		result.Layers[i].Policy = ""
 		result.Layers[i].Packages = append([]string(nil), layer.Packages...)
 		pypi := layer.Provider == "pip" || layer.Provider == "uv"
 		for j, pkg := range layer.Packages {
@@ -367,7 +370,9 @@ func freezeProviderPlan(plan *ProviderPlan, fixed dependencies) (*ProviderPlan, 
 			}
 			version := ""
 			separator := "="
-			if pypi {
+			if layer.Provider == "uv-runtime" && providerPackageName(dep.Name) == "python" {
+				version = dep.Versions
+			} else if pypi {
 				version = pypiVersions[providerPackageName(dep.Name)]
 				separator = "=="
 			} else if found, ok := fixed.Lookup(dep.Name, false); ok {
@@ -673,6 +678,29 @@ func (it *Environment) FingerprintLayers() [3]string {
 	}
 }
 
+// CatalogFingerprints returns the identities recorded during a successful build.
+func (it *Environment) CatalogFingerprints() ([]string, error) {
+	if it.ProviderPlan == nil {
+		layers := it.FingerprintLayers()
+		return layers[:], nil
+	}
+	keys, err := it.ProviderLayerKeys()
+	if err != nil {
+		return nil, err
+	}
+	full, err := it.AsYaml()
+	if err != nil {
+		return nil, err
+	}
+	hashes := make([]string, 0, len(keys)+1)
+	for i, key := range keys {
+		if i+1 < len(keys) || len(it.PostInstall) > 0 {
+			hashes = append(hashes, common.BlueprintHash([]byte("rcc-provider-layer-v1:"+key)))
+		}
+	}
+	return append(hashes, common.BlueprintHash([]byte(strings.TrimSpace(full)))), nil
+}
+
 // ProviderLayerKeys returns cumulative restore keys in plan order. Each key
 // includes all preceding layers, matching RCC's cumulative snapshot semantics.
 func (it *Environment) ProviderLayerKeys() ([]string, error) {
@@ -702,7 +730,28 @@ func (it *Environment) ProviderLayerKeys() ([]string, error) {
 
 func (it *Environment) Diagnostics(target *common.DiagnosticStatus, production bool) {
 	target.Details["cacheable-environment-configuration"] = fmt.Sprintf("%v", it.IsCacheable())
+	if it.ProviderPlan != nil {
+		for _, layer := range it.ProviderPlan.Layers {
+			layerEnv := &Environment{Channels: layer.Channels}
+			for _, raw := range layer.Packages {
+				dep := AsDependency(raw)
+				if dep == nil {
+					continue
+				}
+				if layer.Provider == "pip" || layer.Provider == "uv" {
+					layerEnv.Pip = append(layerEnv.Pip, dep)
+				} else {
+					layerEnv.Conda = append(layerEnv.Conda, dep)
+				}
+			}
+			layerEnv.diagnoseDependencies(target, production)
+		}
+		return
+	}
+	it.diagnoseDependencies(target, production)
+}
 
+func (it *Environment) diagnoseDependencies(target *common.DiagnosticStatus, production bool) {
 	diagnose := target.Diagnose("Conda")
 	notice := diagnose.Warning
 	if production {

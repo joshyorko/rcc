@@ -134,13 +134,30 @@ func goldenMasterWithMicromamba(targetFolder string, pipUsed bool, micromamba st
 	return goldenMasterWithCondaCommand(targetFolder, pipUsed, micromamba, "list", "--json")
 }
 func goldenMasterWithCondaCommand(targetFolder string, pipUsed bool, command ...string) (err error) {
+	return goldenMasterWithCondaAndUV(targetFolder, pipUsed, "", "", command...)
+}
+
+func goldenMasterWithCondaAndUV(targetFolder string, pipUsed bool, uv, python string, command ...string) (err error) {
 	defer fail.Around(&err)
 
 	seen := make(map[string]string)
 	collector := make(dependencies, 0, 100)
 	collector, err = fillDependencies("mamba", targetFolder, seen, collector, command...)
 	fail.On(err != nil, "Failed to list Conda dependencies, reason: %v", err)
-	if pipUsed {
+	if uv != "" {
+		environment := uvCommandEnvironment(CondaExecutionEnvironment(targetFolder, nil, true), "UV_PYTHON_DOWNLOADS=never")
+		task := shell.New(environment, ".", uvPipListCommand(uv, python, targetFolder)...)
+		out, _, captureErr := task.CaptureOutput()
+		fail.On(captureErr != nil, "Failed to list uv dependencies, reason: %v", captureErr)
+		listing, parseErr := parseDependencies("pypi", []byte(out))
+		fail.On(parseErr != nil, "Failed to parse uv dependencies, reason: %v", parseErr)
+		for _, entry := range listing {
+			if seen[strings.ToLower(entry.Name)] != entry.Version {
+				collector = append(collector, entry)
+				seen[strings.ToLower(entry.Name)] = entry.Version
+			}
+		}
+	} else if pipUsed {
 		collector, err = fillDependencies("pypi", targetFolder, seen, collector, "pip", "list", "--isolated", "--local", "--format", "json")
 		fail.On(err != nil, "Failed to list pip dependencies, reason: %v", err)
 	}
