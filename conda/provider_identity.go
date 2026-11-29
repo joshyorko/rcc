@@ -69,6 +69,7 @@ func providerResolutionIdentity(layer ProviderLayer) (string, error) {
 		fields["conda"] = config.Endpoints["conda"]
 		files["micromambarc"] = common.MicroMambaRcFile()
 	case "pip", "uv":
+		fields["installed-layer-inventory"] = 1
 		fields["pypi"] = config.Endpoints["pypi"]
 		fields["trusted"] = config.Endpoints["pypi-trusted"]
 		files["piprc"] = common.PipRcFile()

@@ -42,6 +42,7 @@ type Environment struct {
 	Pip          []*Dependency
 	PostInstall  []string
 	ProviderPlan *ProviderPlan
+	freezeError  error
 }
 
 // ProviderPlan is the canonical ordered package installation plan. A nil plan
@@ -250,6 +251,10 @@ func (it *Environment) IsCacheable() bool {
 }
 
 func (it *Environment) FreezeDependencies(fixed dependencies) *Environment {
+	return it.freezeDependencies(fixed, nil)
+}
+
+func (it *Environment) freezeDependencies(fixed dependencies, owners map[string]int) *Environment {
 	result := &Environment{
 		Name:         it.Name,
 		Prefix:       it.Prefix,
@@ -261,6 +266,7 @@ func (it *Environment) FreezeDependencies(fixed dependencies) *Environment {
 	}
 	if it.ProviderPlan != nil {
 		result.ProviderPlan, _ = freezeProviderPlan(it.ProviderPlan, fixed)
+		result.freezeError = addProviderInventory(result.ProviderPlan, fixed, owners)
 		return result
 	}
 	used := make(map[string]bool)
@@ -295,6 +301,68 @@ func (it *Environment) FreezeDependencies(fixed dependencies) *Environment {
 		})
 	}
 	return result
+}
+
+// addProviderInventory is only used for the installed listing. FromDependencies
+// checks requested packages and must not turn its input into an install plan.
+func addProviderInventory(plan *ProviderPlan, fixed dependencies, owners map[string]int) error {
+	if len(plan.Layers) == 0 {
+		return fmt.Errorf("cannot freeze inventory without a provider owner")
+	}
+	condaNames := map[string]bool{}
+	pypiNames := map[string]bool{}
+	singlePyPI := -1
+	pypiCount := 0
+	for i, layer := range plan.Layers {
+		pypi := layer.Provider == "pip" || layer.Provider == "uv"
+		if pypi {
+			singlePyPI = i
+			pypiCount++
+		}
+		for _, pkg := range layer.Packages {
+			if dep := AsDependency(pkg); dep != nil {
+				if pypi {
+					pypiNames[providerPackageName(dep.Name)] = true
+				} else {
+					condaNames[strings.ToLower(dep.Name)] = true
+				}
+			}
+		}
+	}
+	for _, dep := range fixed {
+		if dep.Origin == "pypi" {
+			continue
+		}
+		name := strings.ToLower(dep.Name)
+		pypiNames[providerPackageName(name)] = true
+		if condaNames[name] {
+			continue
+		}
+		if plan.Layers[0].Provider == "uv-runtime" {
+			return fmt.Errorf("cannot freeze conda package %q in uv-runtime", dep.Name)
+		}
+		plan.Layers[0].Packages = append(plan.Layers[0].Packages, dep.Name+"="+dep.Version)
+		condaNames[name] = true
+	}
+	for _, dep := range fixed {
+		if dep.Origin != "pypi" {
+			continue
+		}
+		name := providerPackageName(dep.Name)
+		if pypiNames[name] {
+			continue
+		}
+		index, recorded := owners[name]
+		if !recorded {
+			if pypiCount != 1 {
+				return fmt.Errorf("cannot identify the installing layer for PyPI package %q", dep.Name)
+			}
+			index = singlePyPI
+		}
+		plan.Layers[index].Packages = append(plan.Layers[index].Packages, dep.Name+"=="+dep.Version)
+		pypiNames[name] = true
+	}
+	return nil
 }
 
 func (it *Environment) FromDependencies(fixed dependencies) (*Environment, bool) {
@@ -375,8 +443,13 @@ func freezeProviderPlan(plan *ProviderPlan, fixed dependencies) (*ProviderPlan, 
 			} else if pypi {
 				version = pypiVersions[providerPackageName(dep.Name)]
 				separator = "=="
-			} else if found, ok := fixed.Lookup(dep.Name, false); ok {
-				version = found.Version
+			} else {
+				for _, found := range fixed {
+					if found.Origin != "pypi" && strings.EqualFold(found.Name, dep.Name) {
+						version = found.Version
+						break
+					}
+				}
 			}
 			if version == "" {
 				same = false
@@ -624,6 +697,9 @@ func (it *Environment) SaveAsRequirements(filename string) error {
 }
 
 func (it *Environment) AsYaml() (string, error) {
+	if it.freezeError != nil {
+		return "", it.freezeError
+	}
 	result := new(internalEnvironment)
 	result.Name = it.Name
 	result.Prefix = it.Prefix

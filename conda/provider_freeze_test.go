@@ -53,6 +53,62 @@ func TestProviderFreezeSerializesResolvedOrderedLayers(t *testing.T) {
 	}
 }
 
+func TestProviderFreezeInventoryAndVerificationScope(t *testing.T) {
+	env := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{
+		{Provider: "micromamba", Packages: []string{"Python", "Conda_Pkg"}},
+		{Provider: "uv", Packages: []string{"direct"}},
+		{Provider: "pip", Packages: []string{"last"}},
+	}}}
+	fixed := dependencies{{Name: "python", Version: "3.12.4", Origin: "conda"}, {Name: "conda_pkg", Version: "1", Origin: "conda"}, {Name: "transitive", Version: "2", Origin: "conda"}, {Name: "conda.pkg", Version: "9", Origin: "pypi"}, {Name: "direct", Version: "3", Origin: "pypi"}, {Name: "last", Version: "4", Origin: "pypi"}, {Name: "extra", Version: "5", Origin: "pypi"}}
+	prefix := t.TempDir()
+	if err := recordPyPILayer(prefix, 1, []string{"direct", "extra"}); err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := env.FreezeInstalledDependencies(prefix, fixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.FreezeDependencies(fixed).AsYaml(); err == nil {
+		t.Fatal("ambiguous transitive ownership must not produce a reordered freeze")
+	}
+	want := [][]string{{"Python=3.12.4", "Conda_Pkg=1", "transitive=2"}, {"direct==3", "extra==5"}, {"last==4"}}
+	for i, layer := range frozen.ProviderPlan.Layers {
+		if !reflect.DeepEqual(layer.Packages, want[i]) {
+			t.Fatalf("layer %d: %v", i, layer.Packages)
+		}
+	}
+	checked, ok := env.FromDependencies(fixed)
+	if !ok || len(checked.ProviderPlan.Layers[0].Packages) != 2 || len(checked.ProviderPlan.Layers[2].Packages) != 1 {
+		t.Fatal("verification must only retain requested packages")
+	}
+	legacy := (&Environment{}).FreezeDependencies(fixed)
+	if len(legacy.Conda) != 3 || len(legacy.Pip) != 4 {
+		t.Fatalf("legacy inventory changed: %d %d", len(legacy.Conda), len(legacy.Pip))
+	}
+}
+
+func TestProviderFreezeUnrepresentableInventory(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		plan  *ProviderPlan
+		fixed dependencies
+	}{
+		{"no pypi layer", &ProviderPlan{Layers: []ProviderLayer{{Provider: "micromamba", Packages: []string{"python"}}}}, dependencies{{Name: "python", Version: "3.12.4", Origin: "conda"}, {Name: "extra", Version: "1", Origin: "pypi"}}},
+		{"uv runtime conda package", &ProviderPlan{Layers: []ProviderLayer{{Provider: "uv-runtime", Packages: []string{"python=3.12.4"}}}}, dependencies{{Name: "extra", Version: "1", Origin: "conda"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := (&Environment{ProviderPlan: tc.plan}).FreezeDependencies(tc.fixed).AsYaml(); err == nil {
+				t.Fatal("expected explicit serialization error")
+			}
+		})
+	}
+	uv := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{{Provider: "uv-runtime", Packages: []string{"python=3.12.4"}}, {Provider: "uv", Packages: []string{"direct"}}}}}
+	frozen := uv.FreezeDependencies(dependencies{{Name: "direct", Version: "1", Origin: "pypi"}, {Name: "extra", Version: "2", Origin: "pypi"}})
+	if _, err := frozen.AsYaml(); err != nil || len(frozen.ProviderPlan.Layers[0].Packages) != 1 || len(frozen.ProviderPlan.Layers[1].Packages) != 2 {
+		t.Fatalf("uv inventory: %v", err)
+	}
+}
+
 func TestCatalogFingerprintsProviderAndLegacyIdentity(t *testing.T) {
 	legacy := &Environment{Conda: []*Dependency{AsDependency("python=3.12")}, PostInstall: []string{"echo ready"}}
 	legacyHashes, err := legacy.CatalogFingerprints()

@@ -64,6 +64,15 @@ This is how you can experiment with it.
   already exist there
 - repackage your robot and now your environment should stay quite frozen
 
+For ordered provider plans, the run's freeze includes installed Conda packages
+in the owner layer and PyPI dependencies in their recorded installing layers.
+For older prefixes with a single PyPI layer, that layer owns the PyPI dependencies.
+If an older prefix has ambiguous ownership, or the inventory cannot
+fit the plan (for example, PyPI packages without a PyPI layer, or extra Conda
+packages with a uv-runtime owner), RCC reports an error instead of writing an
+incomplete freeze. Dependency verification against `dependencies.yaml` checks
+declared requirements; it does not add the full inventory to the plan.
+
 ### Limitations
 
 - this is new and experimental feature, and we don't know yet how well it

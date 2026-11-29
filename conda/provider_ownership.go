@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -80,23 +81,23 @@ func snapshotProviderFiles(root string) (map[string]providerFile, error) {
 	return files, err
 }
 
-func verifyProviderOwnership(root string, before map[string]providerFile) error {
+func verifyProviderOwnership(root string, before map[string]providerFile, installRoots map[string]bool) ([]string, error) {
 	after, err := snapshotProviderFiles(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for path, original := range before {
 		if current, ok := after[path]; !ok || current.mode != original.mode || current.digest != original.digest || !os.SameFile(current.info, original.info) {
-			return fmt.Errorf("PyPI install changed preexisting path %s", path)
+			return nil, fmt.Errorf("PyPI install changed preexisting path %s", path)
 		}
 	}
 	absoluteRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	absoluteRoot, err = filepath.Abs(absoluteRoot)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for path, entry := range after {
 		if _, existed := before[path]; existed || entry.mode&os.ModeSymlink == 0 {
@@ -104,39 +105,41 @@ func verifyProviderOwnership(root string, before map[string]providerFile) error 
 		}
 		resolved, err := filepath.EvalSymlinks(filepath.Join(root, path))
 		if err != nil {
-			return fmt.Errorf("invalid new symlink %s: %w", path, err)
+			return nil, fmt.Errorf("invalid new symlink %s: %w", path, err)
 		}
 		resolved, err = filepath.Abs(resolved)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rel, err := filepath.Rel(absoluteRoot, resolved)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("new symlink escapes prefix: %s", path)
+			return nil, fmt.Errorf("new symlink escapes prefix: %s", path)
 		}
 	}
 	owned, err := condaOwnedPackages(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var installed []string
 	for path := range after {
 		if _, existed := before[path]; existed {
 			continue
 		}
-		lower := strings.ToLower(filepath.Base(path))
-		if strings.HasSuffix(lower, ".dist-info") || strings.HasSuffix(lower, ".egg-info") {
+		if isInstalledMetadata(path, installRoots) {
 			names, err := installedProviderNames(filepath.Join(root, path))
 			if err != nil {
-				return err
+				return nil, err
 			}
+			installed = append(installed, names...)
 			for _, name := range names {
 				if owned[name] {
-					return fmt.Errorf("PyPI installed package %s collides with an existing Conda package", name)
+					return nil, fmt.Errorf("PyPI installed package %s collides with an existing Conda package", name)
 				}
 			}
 		}
 	}
-	return nil
+	sort.Strings(installed)
+	return installed, nil
 }
 
 var providerNameSeparator = regexp.MustCompile(`[-_.]+`)
@@ -177,29 +180,63 @@ func condaOwnedPackages(root string) (map[string]bool, error) {
 	return owned, nil
 }
 
-func checkProviderCollisions(root string, packages []string) error {
+// providerInstallRoots returns the staged interpreter's purelib and platlib
+// directories relative to the physical prefix used by the ownership snapshot.
+func providerInstallRoots(prefix, python string) (map[string]bool, error) {
+	capture, code, err := LiveCapture(prefix, python, "-I", "-B", "-c", "import json, sysconfig; print(json.dumps(sysconfig.get_paths()))")
+	if err != nil || code != 0 {
+		return nil, fmt.Errorf("could not read staged Python installation roots (exit %d): %v", code, err)
+	}
+	var paths SysconfigPaths
+	if err := json.Unmarshal([]byte(capture), &paths); err != nil {
+		return nil, err
+	}
+	root, err := filepath.EvalSymlinks(prefix)
+	if err != nil {
+		return nil, err
+	}
+	roots := make(map[string]bool)
+	for _, path := range []string{paths.Purelib, paths.Platlib} {
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("invalid staged Python installation root %q", path)
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		rel, err := filepath.Rel(root, resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("Python installation root outside staged prefix: %s", path)
+		}
+		roots[rel] = true
+	}
+	return roots, nil
+}
+
+func isInstalledMetadata(path string, roots map[string]bool) bool {
+	if !roots[filepath.Dir(path)] {
+		return false
+	}
+	name := strings.ToLower(filepath.Base(path))
+	return strings.HasSuffix(name, ".dist-info") || strings.HasSuffix(name, ".egg-info")
+}
+
+func checkProviderCollisions(root string, packages []string, before map[string]providerFile, installRoots map[string]bool) error {
 	owned, err := condaOwnedPackages(root)
 	if err != nil {
 		return err
 	}
-	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	for path := range before {
+		if !isInstalledMetadata(path, installRoots) {
+			continue
 		}
-		lower := strings.ToLower(entry.Name())
-		if strings.HasSuffix(lower, ".dist-info") || strings.HasSuffix(lower, ".egg-info") {
-			names, err := installedProviderNames(path)
-			if err != nil {
-				return err
-			}
-			for _, name := range names {
-				owned[name] = true
-			}
+		names, err := installedProviderNames(filepath.Join(root, path))
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return err
+		for _, name := range names {
+			owned[name] = true
+		}
 	}
 	for _, pkg := range packages {
 		name := providerPackageName(pkg)

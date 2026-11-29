@@ -45,7 +45,7 @@ func providerInputNamed(pattern string, content []byte) (string, error) {
 	return file.Name(), nil
 }
 
-func runProviderLayer(layer ProviderLayer, key, prefix string, output io.Writer, force bool) (bool, string, error) {
+func runProviderLayer(layer ProviderLayer, index int, key, prefix string, output io.Writer, force bool) (bool, string, error) {
 	watch := common.Stopwatch("package provider")
 	switch layer.Provider {
 	case "uv-runtime":
@@ -115,11 +115,15 @@ func runProviderLayer(layer ProviderLayer, key, prefix string, output io.Writer,
 		if version != layer.Version {
 			return false, "", fmt.Errorf("requires staged %s %s", layer.Provider, layer.Version)
 		}
-		if err := checkProviderCollisions(prefix, layer.Packages); err != nil {
+		roots, err := providerInstallRoots(prefix, python)
+		if err != nil {
 			return false, "", err
 		}
 		before, err := snapshotProviderFiles(prefix)
 		if err != nil {
+			return false, "", err
+		}
+		if err := checkProviderCollisions(prefix, layer.Packages, before, roots); err != nil {
 			return false, "", err
 		}
 		file, err := providerInput([]byte(strings.Join(layer.Packages, "\n") + "\n"))
@@ -131,10 +135,11 @@ func runProviderLayer(layer ProviderLayer, key, prefix string, output io.Writer,
 		if !ok {
 			return false, "", fmt.Errorf("%s install failed", layer.Provider)
 		}
-		if err := verifyProviderOwnership(prefix, before); err != nil {
+		installed, err := verifyProviderOwnership(prefix, before, roots)
+		if err != nil {
 			return false, "", err
 		}
-		return used, python, nil
+		return used, python, recordPyPILayer(prefix, index, installed)
 	default:
 		return false, "", fmt.Errorf("unknown provider %q", layer.Provider)
 	}
@@ -164,7 +169,7 @@ func providerPlanLayers(env *Environment, prefix string, output io.Writer, skip 
 				status = "operator pin; outside RCC qualification unless independently matched"
 			}
 			_, _ = fmt.Fprintf(output, "Installing layer %d with %s %s (%s)\n", i+1, layer.Provider, layer.Version, status)
-			pypi, interpreter, err := runProviderLayer(layer, keys[i], prefix, output, force)
+			pypi, interpreter, err := runProviderLayer(layer, i, keys[i], prefix, output, force)
 			if err != nil {
 				_, _ = fmt.Fprintln(output, err)
 				return false, true, false, ""

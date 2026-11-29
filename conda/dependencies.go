@@ -122,6 +122,55 @@ func fillDependencies(context, targetFolder string, seen map[string]string, coll
 	return collector, nil
 }
 
+func providerLayerInventoryPath(prefix string, layer int) string {
+	return filepath.Join(prefix, fmt.Sprintf("rcc-provider-pypi-layer-%d.json", layer))
+}
+
+// Record the installer that added each distribution before publishing its layer.
+// Exclusive creation protects files already supplied by a package.
+func recordPyPILayer(prefix string, index int, names []string) error {
+	f, err := os.OpenFile(providerLayerInventoryPath(prefix, index), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(names)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func (it *Environment) FreezeInstalledDependencies(prefix string, fixed dependencies) (*Environment, error) {
+	owners := make(map[string]int)
+	if it.ProviderPlan != nil {
+		for index, layer := range it.ProviderPlan.Layers {
+			if layer.Provider != "uv" && layer.Provider != "pip" {
+				continue
+			}
+			body, err := os.ReadFile(providerLayerInventoryPath(prefix, index))
+			if os.IsNotExist(err) {
+				continue // Older prefixes have no per-layer provenance.
+			}
+			if err != nil {
+				return nil, err
+			}
+			var names []string
+			if err := json.Unmarshal(body, &names); err != nil {
+				return nil, err
+			}
+			for _, name := range names {
+				if _, exists := owners[name]; exists {
+					return nil, fmt.Errorf("multiple PyPI layers claim %q", name)
+				}
+				owners[name] = index
+			}
+		}
+	}
+	frozen := it.freezeDependencies(fixed, owners)
+	return frozen, frozen.freezeError
+}
+
 func GoldenMasterFilename(targetFolder string) string {
 	return filepath.Join(targetFolder, "golden-ee.yaml")
 }
