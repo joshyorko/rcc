@@ -1,11 +1,22 @@
 # rcc change log
 ## Unreleased
 
+<a name="v18200"></a>
+## v18.20.0 (date: 29.11.2026)
+
 - add opt-in ordered package-provider layers to `conda.yaml` and `package.yaml`,
   with verified micromamba, UV and Rattler tools and cumulative Holotree reuse.
   Existing manifests keep their released identities. See
   [package providers](package-providers.md) for the downgrade guard, version
   overrides and current Actions admission boundary (GH#306, PR#307).
+- use micromamba or Rattler for Conda dependencies and UV or pip for subsequent
+  Python packages. Rattler disables Conda link scripts. Legacy manifests keep
+  their existing provider selection.
+- before rebuilding offline with a legacy non-default UV pin, provision the
+  verified UV archive and lock. An executable-only cache from v18.19.12 can
+  require authenticated bootstrap after upgrade.
+- Linux ARM64 qualification ran on hosted CI. Raspberry Pi OS Bookworm glibc
+  compatibility and execution on physical Raspberry Pi hardware remain unverified.
 
 <a name="v181912"></a>
 ## v18.19.12 (date: 26.11.2026)
