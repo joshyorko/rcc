@@ -1,0 +1,35 @@
+---
+title: "Restore into a worker's private environment"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks Fallback or Isolation
+    lg1: Path to the Fallback or Isolation bug
+  }
+  class lg0 breaks
+  class lg1 bugPath
+  s0: Environment requested
+  s1: Prepared independent clone
+  s2: Prepared shared inode
+  s3: independent clone names intended prefix
+  s4: shared inode names intended prefix
+  s5: Private effect on independent clone with intended prefix
+  s6: Private effect on shared inode with intended prefix
+  s7: Effect crosses worker boundary on shared inode with intended prefix
+  [*] --> s0
+  s0 --> s2: choose storage on this volume
+  s0 --> s1: choose storage on this volume
+  s1 --> s3: apply prefix
+  s2 --> s4: apply prefix
+  s3 --> s5: perform worker operation
+  s4 --> s6: perform worker operation
+  s4 --> s7: perform worker operation
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 bugPath
+  class s2 breaks
+  class s2 bugPath
+  class s4 breaks
+  class s4 bugPath
+  class s6 breaks
+  class s7 breaks
+  class s7 bugPath

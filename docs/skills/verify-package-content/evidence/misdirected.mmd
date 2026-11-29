@@ -1,0 +1,40 @@
+---
+title: "Restore into a worker's private environment"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks IntendedTarget
+    lg1: Path to the IntendedTarget bug
+  }
+  class lg0 breaks
+  class lg1 bugPath
+  s0: Environment requested
+  s1: Prepared regular copy
+  s2: Prepared independent clone
+  s3: regular copy names intended prefix
+  s4: independent clone names intended prefix
+  s5: regular copy names other worker's prefix
+  s6: independent clone names other worker's prefix
+  s7: Private effect on regular copy with intended prefix
+  s8: Private effect on independent clone with intended prefix
+  s9: Private effect on regular copy with other worker's prefix
+  s10: Private effect on independent clone with other worker's prefix
+  [*] --> s0
+  s0 --> s1: choose storage on this volume
+  s0 --> s2: choose storage on this volume
+  s1 --> s3: apply prefix
+  s1 --> s5: apply prefix
+  s2 --> s4: apply prefix
+  s2 --> s6: apply prefix
+  s3 --> s7: perform worker operation
+  s4 --> s8: perform worker operation
+  s5 --> s9: perform worker operation
+  s6 --> s10: perform worker operation
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 bugPath
+  class s1 bugPath
+  class s5 breaks
+  class s5 bugPath
+  class s6 breaks
+  class s9 breaks
+  class s10 breaks

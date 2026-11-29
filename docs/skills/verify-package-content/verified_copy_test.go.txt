@@ -1,0 +1,105 @@
+package htfs
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/joshyorko/rcc/common"
+)
+
+func TestPrivateVerifiedDrop(t *testing.T) {
+	original := []byte("verified data")
+	digest := common.NewDigester(Compress())
+	digest.Write(original)
+	expected := fmt.Sprintf("%x", digest.Sum(nil))
+	for _, test := range []struct {
+		name       string
+		bytes      []byte
+		wantReject bool
+	}{
+		{"healthy", original, false}, {"storage error", []byte("damaged data"), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "output")
+			if err := os.WriteFile(dest, []byte("previous"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			lib := &portableTestLibrary{objects: map[string][]byte{expected: test.bytes}}
+			var failure any
+			func() {
+				defer func() { failure = recover() }()
+				DropFile(lib, expected, dest, &File{Mode: 0600}, nil)()
+			}()
+			if test.wantReject && !strings.Contains(fmt.Sprint(failure), "Corrupted hololib") {
+				t.Fatalf("expected digest rejection, got %v", failure)
+			}
+			if (failure != nil) != test.wantReject {
+				t.Fatalf("unexpected DropFile outcome: %v", failure)
+			}
+			want := "previous"
+			if !test.wantReject {
+				want = string(original)
+			}
+			actual, err := os.ReadFile(dest)
+			if err != nil || string(actual) != want {
+				t.Fatalf("output %q, error %v", actual, err)
+			}
+		})
+	}
+}
+
+func TestWorkerRestore(t *testing.T) {
+	original := []byte("prefix=BASE")
+	hash := common.NewDigester(Compress())
+	hash.Write(original)
+	digest := fmt.Sprintf("%x", hash.Sum(nil))
+	lib := &portableTestLibrary{objects: map[string][]byte{digest: original}}
+	dir := t.TempDir()
+	var outputs []string
+	for _, prefix := range []string{"AAAA", "BBBB"} {
+		path := filepath.Join(dir, prefix)
+		DropFile(lib, digest, path, &File{Mode: 0600, Rewrite: []int64{7}}, []byte(prefix))()
+		outputs = append(outputs, path)
+		assertContents(t, path, "prefix="+prefix)
+	}
+	first, err := os.Stat(outputs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.Stat(outputs[1])
+	if err != nil || os.SameFile(first, second) {
+		t.Fatalf("workers must have separate files: %v", err)
+	}
+	if err := os.WriteFile(outputs[0], []byte("dirty worker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outputs[0], 0400); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := os.Stat(outputs[1])
+	if err != nil || peer.Mode() != second.Mode() {
+		t.Fatalf("peer mode changed: %v", err)
+	}
+	// Restore write permission before cleanup on Windows.
+	if err := os.Chmod(outputs[0], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(outputs[0]); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, outputs[1], "prefix=BBBB")
+	if string(lib.objects[digest]) != "prefix=BASE" {
+		t.Fatal("library bytes changed")
+	}
+}
+
+func assertContents(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Fatalf("read %q: got %q, want %q: %v", path, got, want, err)
+	}
+}

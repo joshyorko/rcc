@@ -1,0 +1,49 @@
+---
+title: "From package content to a restored file"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks PackageIntegrity
+    lg1: Path to the PackageIntegrity bug
+  }
+  class lg0 breaks
+  class lg1 bugPath
+  s0: Cache entry with expected content
+  s1: Cache entry with other content
+  s2: Prefix staged with expected content
+  s3: Prefix staged with other content
+  s4: Catalog recorded with expected content
+  s5: Catalog recorded with other content
+  s6: Private copy with expected content
+  s7: Stored data differs from catalog
+  s8: Private copy with other content
+  s9: Private copy differs from catalog
+  s10: Copy verified with expected content
+  s11: Copy verified with other content
+  s12: Rejected
+  s13: File published with expected content
+  s14: File published with other content
+  [*] --> s0
+  [*] --> s1
+  s0 --> s2: check package input
+  s1 --> s3: check package input
+  s2 --> s4: record staged content
+  s3 --> s5: record staged content
+  s4 --> s6: copy stored bytes
+  s4 --> s7: stored bytes change
+  s5 --> s7: stored bytes change
+  s5 --> s8: copy stored bytes
+  s6 --> s10: compare copy with catalog
+  s7 --> s9: copy stored bytes
+  s8 --> s11: compare copy with catalog
+  s9 --> s12: compare copy with catalog
+  s10 --> s13: publish private copy
+  s11 --> s14: publish private copy
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s1 bugPath
+  class s3 bugPath
+  class s5 bugPath
+  class s8 bugPath
+  class s11 bugPath
+  class s14 breaks
+  class s14 bugPath
