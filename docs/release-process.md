@@ -47,14 +47,16 @@ permits only git objects, the singleton branch, and draft PR creation/text.
 
 The authoritative version baseline is the latest stable **published release's
 tag commit**, verified in main history, never a Release Please manifest or
-`target_commitish`. Initially only the same version or next patch is accepted.
-An existing source-only next-patch heading is preserved, including authored
+`target_commitish`. The controller proposes the next patch by default. To select the immediately
+following minor with patch zero, merge a reviewed metadata PR setting
+`common/version.go` and the first versioned changelog heading to that version.
+An existing source-only candidate heading is preserved, including authored
 safety/migration notes and anchors; one marked generated block is replaced.
 Historical sections remain byte-for-byte unchanged. The source commit date
 supplies a missing heading date, not an unsupported publication claim. Go's
 grouped backtick constant retains its v prefix with an inline updater marker.
-Minor/major policy overrides are deliberately unsupported and fail closed until
-a separately reviewed policy change. Merged branch commits provide linked
+Commit messages and workflow inputs cannot select a minor. Major versions and
+skipped increments fail closed. Merged branch commits provide linked
 source facts; aggregate merge messages are excluded to avoid duplicate notes.
 
 Only `release-please--branches--main` is maintained. Refresh commits fast-forward
@@ -161,7 +163,7 @@ asset/binary metadata and full evidence audits, then emits a small
 `rcc-release-readiness-<run>-<source>` JSON artifact. With the default false,
 older main-ancestor preparation review remains unchanged. Readiness is stricter:
 the prepared source must still equal current main, its version must be the next
-patch after the stable published release, and the candidate tag/release must be
+patch or the reviewed next minor after the stable published release, and the candidate tag/release must be
 absent. It rechecks main, published tag, preparation attempt, artifact identity
 and all successful required jobs before writing the receipt. A rerun, moved
 baseline, stale source, changed evidence or collision fails closed without a

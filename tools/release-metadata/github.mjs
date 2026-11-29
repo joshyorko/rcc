@@ -1,4 +1,4 @@
-import { BRANCH, STATE, VERSION, CHANGELOG, check, isSha, plan, verifyGeneratedBranch } from './plan.mjs';
+import { BRANCH, STATE, VERSION, CHANGELOG, check, isSha, selectedVersion, sourceVersion, plan, verifyGeneratedBranch } from './plan.mjs';
 
 const paths = [VERSION, CHANGELOG, STATE];
 const refPath = `git/refs/heads/${BRANCH}`;
@@ -77,10 +77,10 @@ export class GitHub {
     }
     check(commits.length === total && new Set(commits.map((c) => c.sha)).size === total, 'Incomplete or duplicated history');
     const head = await this.request('GET', `commits/${mainSha}`);
-    const version = published.tag.match(/^v(\d+)\.(\d+)\.(\d+)$/);
-    const next = `v${version[1]}.${version[2]}.${Number(version[3]) + 1}`;
+    const files = await this.files(mainSha);
+    const next = selectedVersion(published.tag, sourceVersion(files[VERSION]));
     return { repository: 'joshyorko/rcc', mainSha, published, ancestryVerified: true, historyComplete: true,
-      headDate: head.commit.committer.date, files: await this.files(mainSha),
+      headDate: head.commit.committer.date, files,
       candidateTagExists: !!await this.request('GET', `git/ref/tags/${next}`, undefined, true),
       // Merged PR branch commits are included once; merge aggregate messages are
       // excluded so their summarized child commits cannot generate duplicate notes.
