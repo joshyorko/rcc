@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--publisher-home', type=Path)
     parser.add_argument('--wheel-dir', type=Path)
     parser.add_argument('--target')
+    parser.add_argument('--native-probe', help='Wheel executable to verify against prefix/lib after restore')
     parser.add_argument('--scratch-parent', type=Path)
     args = parser.parse_args()
     binary = args.rcc.resolve()
@@ -44,8 +45,13 @@ def main():
             pubenv.update(PIP_NO_INDEX='1', UV_NO_INDEX='1', PIP_FIND_LINKS=str(args.wheel_dir),
                           UV_FIND_LINKS=str(args.wheel_dir), RCC_ENDPOINT_PYPI=args.wheel_dir.resolve().as_uri() + '/')
         conenv = signed.environment_artifact_process_environment(consumer, offline=True)
-        manifest = root / 'package.yaml'
+        manifest = root / args.environment.name
         shutil.copyfile(args.environment, manifest)
+        source = manifest
+        if manifest.name != 'package.yaml':
+            source = root / 'robot.yaml'
+            source.write_text('tasks:\n  Probe:\n    shell: python -c "pass"\n'
+                              'artifactsDir: output\nenvironmentConfigs: [' + json.dumps(manifest.name) + ']\n')
         carrier = root / 'trust'
         with (root / 'server.out').open('w+') as out, (root / 'server.err').open('w+') as err:
             server = subprocess.Popen([str(binary), 'cache', 'serve', '--json', '--root', str(root / 'provider')], env=pubenv, stdout=out, stderr=err)
@@ -58,7 +64,7 @@ def main():
                 signed._write_private_key(metadata_key, signed.METADATA_SEED)
                 signed._trust_roots(roots, signed.ARTIFACT_KEY_ID, signed.ARTIFACT_PUBLIC)
                 signed._metadata_roots(metadata_roots, signed.METADATA_PUBLIC)
-                result = signed._run(binary, ['env', 'publish', '--environment', manifest, '--provider', 'office', '--trust-carrier', carrier, '--trust-carrier-type', 'filesystem', '--signing-key', key, '--signing-key-id', signed.ARTIFACT_KEY_ID, '--json'], pubenv)
+                result = signed._run(binary, ['env', 'publish', '--environment', source, '--provider', 'office', '--trust-carrier', carrier, '--trust-carrier-type', 'filesystem', '--signing-key', key, '--signing-key-id', signed.ARTIFACT_KEY_ID, '--json'], pubenv)
                 digest = json.loads(result.stdout)['artifactDigest']
                 signed._install_metadata(binary, pubenv, digest, carrier, 1, metadata_key, [])
                 archive = root / 'signed.rcca'
@@ -86,6 +92,11 @@ def main():
                      f"Path({str(marker)!r}).write_text(str(p))")
         else:
             probe = f"from pathlib import Path; Path({str(marker)!r}).write_text('executed')"
+        if args.native_probe:
+            probe += ("; import subprocess; "
+                      f"native=Path({receipt['path']!r})/'bin'/{args.native_probe!r}; "
+                      "resolved=Path(subprocess.check_output([str(native)], text=True).strip()).resolve(strict=True); "
+                      f"assert resolved.parent == (Path({receipt['path']!r})/'lib').resolve(strict=True), resolved")
         execution = signed._run(consumer_bin, ['env', 'exec', '--artifact', digest, '--trust-carrier', trust, '--trust-carrier-type', 'filesystem', '--trust-roots', roots, '--metadata-trust-roots', metadata_roots, '--metadata-state', state, '--strict-remote', '--json', '--', 'python', '-c', probe], conenv)
         assert marker.is_file() and json.loads(execution.stdout)['exitCode'] == 0
         warm = json.loads(signed._run(consumer_bin, acquire_args, conenv).stdout)
