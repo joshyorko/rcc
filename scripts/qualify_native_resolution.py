@@ -52,7 +52,7 @@ int main(void) {
 }
 ''')
     executable = root / PROBE
-    command = ["gcc", source, "-L" + str(root), "-l:" + SONAME, "-ldl", "-o", executable]
+    command = ["gcc", "-fPIC", source, "-L" + str(root), "-l:" + SONAME, "-ldl", "-o", executable]
     if fixed:
         command += ["-Wl,--enable-new-dtags,-rpath,$ORIGIN/../lib"]
     require(run(command))

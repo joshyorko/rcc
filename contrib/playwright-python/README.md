@@ -101,6 +101,13 @@ wheel/runtime inputs. `setup.patch` was also exercised through upstream's actual
 wheel-assembly method with the released driver staged locally. A complete Node
 source rebuild is not required for this packaging repair and was not performed.
 
+The offline helper regressions run with
+`python3 -m unittest discover -s scripts -p test_native_qualification.py -v`.
+Set `RCC_NATIVE_TEST_IMAGE` to an existing local Linux image for live timeout
+cleanup coverage, and `RCC_PLAYWRIGHT_UPSTREAM_SETUP` to the pinned upstream
+`setup.py` for patch application, syntax and method-scope coverage. These optional
+tests never download inputs; the offline cases also run in CI.
+
 ## Upstream contracts
 
 - [Node's documented Linux runtime prerequisites](https://github.com/nodejs/node/blob/main/BUILDING.md)

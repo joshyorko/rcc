@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import uuid
 
 from profile_package_providers import prepare_profile_channel, sha
 
@@ -78,11 +79,12 @@ with sync_playwright() as pw:
 '''
 
 
-def execute(args, root, home, absent, owned, label, argv):
+def execute(args, root, home, absent, owned, label, argv, timeout=900):
     env = dict(ROBOCORP_HOME=str(home), HOME=str(home), TMPDIR=str(root),
                PIP_NO_INDEX="1", UV_NO_INDEX="1", EXPECT_OWNED=str(int(owned)),
                RCC_ENDPOINT_PYPI=(home / "wheels").as_uri() + "/")
-    command = ["docker", "run", "--rm", "--network=none", "--shm-size=256m",
+    container = "rcc-native-" + uuid.uuid4().hex
+    command = ["docker", "run", "--name", container, "--rm", "--network=none", "--shm-size=256m",
                "-v", f"{args.scratch_parent}:{args.scratch_parent}",
                "-v", f"{args.rcc}:{args.rcc}:ro",
                "-v", f"{args.repo}:{args.repo}:ro", "-w", str(root)]
@@ -96,7 +98,14 @@ def execute(args, root, home, absent, owned, label, argv):
     # Bash is used explicitly for positional-array slicing.
     command += ["--entrypoint", "/bin/bash", args.image, "-c", bootstrap,
                 "native-test", str(os.getuid()), str(os.getgid()), *map(str, argv)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=900)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    finally:
+        cleanup = subprocess.run(["docker", "rm", "--force", container],
+                                 capture_output=True, text=True, timeout=30)
+        if cleanup.returncode and not any(message in cleanup.stderr.lower() for message in
+                                         ("no such container", "no such object", "already in progress")):
+            raise RuntimeError(f"failed to remove test container {container}: {cleanup.stderr}")
     (root / (label + ".stdout")).write_text(result.stdout)
     (root / (label + ".stderr")).write_text(result.stderr)
     return result
@@ -130,7 +139,10 @@ def qualify(args, provider, fixed):
     for wheel in args.wheels.glob("*.whl"):
         if fixed and wheel.name.startswith("playwright-"):
             continue
-        os.link(wheel, wheels / wheel.name)
+        try:
+            os.link(wheel, wheels / wheel.name)
+        except OSError:
+            shutil.copyfile(wheel, wheels / wheel.name)
     if fixed:
         shutil.copyfile(args.fixed_wheel, wheels / args.fixed_wheel.name)
     manifest = root / "conda.yaml"

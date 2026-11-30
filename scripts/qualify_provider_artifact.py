@@ -15,6 +15,24 @@ from qualify_rattler_local import prepare_channel
 from profile_package_providers import sha
 
 
+def execution_probe(args, prefix, marker):
+    if args.wheel_dir:
+        probe = ("import sys,zlib,provider_receipt; from pathlib import Path; "
+                 "assert provider_receipt.value == 306; assert zlib.ZLIB_RUNTIME_VERSION == '1.3.2'; "
+                 f"p=Path(sys.executable).resolve(strict=True); assert p.is_relative_to(Path({prefix!r}).resolve(strict=True)); "
+                 f"Path({str(marker)!r}).write_text(str(p))")
+    else:
+        probe = f"from pathlib import Path; Path({str(marker)!r}).write_text('executed')"
+    if args.application_probe:
+        probe = args.application_probe.read_text() + f"\nfrom pathlib import Path\nPath({str(marker)!r}).write_text('executed')\n"
+    if args.native_probe:
+        probe += ("\nimport subprocess; "
+                  f"native=Path({prefix!r})/'bin'/{args.native_probe!r}; "
+                  "resolved=Path(subprocess.check_output([str(native)], text=True).strip()).resolve(strict=True); "
+                  f"assert resolved.parent == (Path({prefix!r})/'lib').resolve(strict=True), resolved")
+    return probe
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rcc', type=Path, required=True)
@@ -86,20 +104,7 @@ def main():
         assert receipt['artifactDigest'] == digest and receipt['trustAttachmentsConsumed'] is True
         trust = receipt['trustCarrierPath']
         marker = root / 'executed'
-        if args.wheel_dir:
-            probe = ("import sys,zlib,provider_receipt; from pathlib import Path; "
-                     "assert provider_receipt.value == 306; assert zlib.ZLIB_RUNTIME_VERSION == '1.3.2'; "
-                     f"p=Path(sys.executable).resolve(strict=True); assert p.is_relative_to(Path({receipt['path']!r}).resolve(strict=True)); "
-                     f"Path({str(marker)!r}).write_text(str(p))")
-        else:
-            probe = f"from pathlib import Path; Path({str(marker)!r}).write_text('executed')"
-        if args.application_probe:
-            probe = args.application_probe.read_text() + f"\nfrom pathlib import Path\nPath({str(marker)!r}).write_text('executed')\n"
-        if args.native_probe:
-            probe += ("; import subprocess; "
-                      f"native=Path({receipt['path']!r})/'bin'/{args.native_probe!r}; "
-                      "resolved=Path(subprocess.check_output([str(native)], text=True).strip()).resolve(strict=True); "
-                      f"assert resolved.parent == (Path({receipt['path']!r})/'lib').resolve(strict=True), resolved")
+        probe = execution_probe(args, receipt['path'], marker)
         execution = signed._run(consumer_bin, ['env', 'exec', '--artifact', digest, '--trust-carrier', trust, '--trust-carrier-type', 'filesystem', '--trust-roots', roots, '--metadata-trust-roots', metadata_roots, '--metadata-state', state, '--strict-remote', '--json', '--', 'python', '-c', probe], conenv)
         assert marker.is_file() and json.loads(execution.stdout)['exitCode'] == 0
         warm = json.loads(signed._run(consumer_bin, acquire_args, conenv).stdout)

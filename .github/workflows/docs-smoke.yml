@@ -10,6 +10,9 @@ on:
       - "scripts/toc.py"
       - "scripts/test_toc.py"
       - "scripts/docs_smoke.py"
+      - "scripts/qualify_*.py"
+      - "scripts/test_native_qualification.py"
+      - "contrib/playwright-python/**"
       - ".github/workflows/docs-smoke.yml"
   push:
     branches:
@@ -20,6 +23,9 @@ on:
       - "scripts/toc.py"
       - "scripts/test_toc.py"
       - "scripts/docs_smoke.py"
+      - "scripts/qualify_*.py"
+      - "scripts/test_native_qualification.py"
+      - "contrib/playwright-python/**"
       - ".github/workflows/docs-smoke.yml"
   workflow_dispatch:
 
@@ -43,6 +49,9 @@ jobs:
           python3 -m unittest scripts/test_toc.py -v
           python3 -m unittest scripts/test_validate_agent_docs.py -v
           python3 scripts/validate_agent_docs.py
+
+      - name: Run offline native qualification unit tests
+        run: python3 -m unittest discover -s scripts -p test_native_qualification.py -v
 
       - name: Verify links, TOC idempotence, staged installer, and README First Run
         run: python3 scripts/docs_smoke.py
