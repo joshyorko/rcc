@@ -1,0 +1,25 @@
+---
+title: "From package content to a restored file"
+---
+stateDiagram-v2
+  s0: Cache entry with expected content
+  s1: Cache entry with other content
+  s2: Rejected
+  s3: Prefix staged with expected content
+  s4: Catalog recorded with expected content
+  s5: Private copy with expected content
+  s6: Stored data differs from catalog
+  s7: Copy verified with expected content
+  s8: Private copy differs from catalog
+  s9: File published with expected content
+  [*] --> s0
+  [*] --> s1
+  s0 --> s3: check package input
+  s1 --> s2: check package input
+  s3 --> s4: record staged content
+  s4 --> s5: copy stored bytes
+  s4 --> s6: stored bytes change
+  s5 --> s7: compare copy with catalog
+  s6 --> s8: copy stored bytes
+  s7 --> s9: publish private copy
+  s8 --> s2: compare copy with catalog

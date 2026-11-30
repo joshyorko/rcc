@@ -1,0 +1,18 @@
+---
+title: "Restore into a worker's private environment"
+---
+stateDiagram-v2
+  s0: Environment requested
+  s1: Prepared regular copy
+  s2: Prepared independent clone
+  s3: regular copy names intended prefix
+  s4: independent clone names intended prefix
+  s5: Private effect on regular copy with intended prefix
+  s6: Private effect on independent clone with intended prefix
+  [*] --> s0
+  s0 --> s1: choose storage on this volume
+  s0 --> s2: choose storage on this volume
+  s1 --> s3: apply prefix
+  s2 --> s4: apply prefix
+  s3 --> s5: perform worker operation
+  s4 --> s6: perform worker operation

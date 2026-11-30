@@ -12,6 +12,7 @@ Inside this checkout, repository-local guidance is authoritative for RCC impleme
 - [`verify-execution-lifecycle`](verify-execution-lifecycle/SKILL.md): artifact admission, strict policy retention, and the shared bounded TLC checker.
 - [`verify-authenticated-metadata`](verify-authenticated-metadata/SKILL.md): authenticated monotonic metadata, restart retention, and operator distribution.
 - [`verify-build-coordination`](verify-build-coordination/SKILL.md): owner/expiry fencing before first authoritative publication.
+- [`verify-package-content`](verify-package-content/SKILL.md): package-origin policy, regular-file Drop verification, private worker copies and relocation.
 - [`verify-materialization`](verify-materialization/SKILL.md): verified-content intent, restore, runtime validation, ready publication and crash retry.
 - [`verify-lease-reclamation`](verify-lease-reclamation/SKILL.md): active/ambiguous lease protection, dry-run and ordered reclamation.
 - [`verify-process-execution`](verify-process-execution/SKILL.md): executable selection, direct-child supervision, reaping and lease cleanup.
@@ -25,7 +26,8 @@ recipes. Existing admission/metadata models remain under `docs/formal/`;
 new models live inside their owning skills. Run each fixed/broken/restored gate
 and use `$statechart` to inspect its view. Cross-process tests are implementation
 evidence; model exploration is an abstract safety check, not a proof of Go.
-Solver internals, the legacy Holotree materializer, cloud authentication
+Apart from the regular-file bindings in `verify-package-content`, solver
+internals, the legacy Holotree materializer, cloud authentication
 (`cloud/`), and legacy robot preparation (`operations/running.go:LoadTaskWithEnvironment`)
 are outside these finite models. Treat their behavior as unmodeled, not verified.
 
