@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--wheel-dir', type=Path)
     parser.add_argument('--target')
     parser.add_argument('--native-probe', help='Wheel executable to verify against prefix/lib after restore')
+    parser.add_argument('--application-probe', type=Path, help='Python acceptance probe for the acquired application')
     parser.add_argument('--scratch-parent', type=Path)
     args = parser.parse_args()
     binary = args.rcc.resolve()
@@ -92,6 +93,8 @@ def main():
                      f"Path({str(marker)!r}).write_text(str(p))")
         else:
             probe = f"from pathlib import Path; Path({str(marker)!r}).write_text('executed')"
+        if args.application_probe:
+            probe = args.application_probe.read_text() + f"\nfrom pathlib import Path\nPath({str(marker)!r}).write_text('executed')\n"
         if args.native_probe:
             probe += ("; import subprocess; "
                       f"native=Path({receipt['path']!r})/'bin'/{args.native_probe!r}; "

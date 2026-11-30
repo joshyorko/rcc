@@ -1,0 +1,23 @@
+--- a/setup.py
++++ b/setup.py
+@@ -15,0 +16 @@
++import hashlib
+@@ -229,0 +231,18 @@
++        # Bundle the optional Node runtime dependency at wheel-build time.
++        # The builder stages a checksum-verified Conda libgcc package and its
++        # GCC redistribution licenses; no developer-host library is selected.
++        if wheel_bundle.get("platform") == "linux" and wheel_bundle["machine"] == "x86_64":
++            repaired_dir = os.path.join(self.dist_dir, "native-repaired")
++            subprocess.check_call([
++                sys.executable, "scripts/repair_linux_wheel.py",
++                "--wheel", wheel_location,
++                "--wheel-sha256", hashlib.sha256(Path(wheel_location).read_bytes()).hexdigest(),
++                "--runtime-package", os.environ["PLAYWRIGHT_GCC_RUNTIME_PACKAGE"],
++                "--licenses", os.environ["PLAYWRIGHT_GCC_RUNTIME_LICENSES"],
++                "--patchelf", "patchelf", "--output", repaired_dir,
++                "--scratch-parent", "driver",
++            ])
++            repaired_wheel, = glob.glob(os.path.join(repaired_dir, "*.whl"))
++            os.remove(wheel_location)
++            shutil.move(repaired_wheel, self.dist_dir)
++            os.rmdir(repaired_dir)

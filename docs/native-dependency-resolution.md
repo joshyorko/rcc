@@ -14,12 +14,29 @@ extension modules and private wheel libraries have different relative layouts.
 Dependencies of shared libraries need their own correct search metadata;
 `RUNPATH` is not transitive. The producer must qualify its actual ABI and layout.
 
-This is a proposed upstream packaging change, not an RCC runtime change or a
-claim that an unidentified third-party wheel has been repaired. Issue
-[#313](https://github.com/joshyorko/rcc/issues/313) supplies no distributable
-application wheel or exact affected package version. The regression below
-qualifies the stated defect class with synthetic packages. Applying it to the
-original application still requires identifying and rebuilding its package.
+The concrete reproducer recovered from the history of
+[#313](https://github.com/joshyorko/rcc/issues/313) is Robocorp Browser with
+Playwright's bundled Node. Playwright 1.64.1 bundles Node 24.22.1; 1.65.2 bundles
+Node 26.13.1, which adds a `libatomic.so.1` dependency without a relative search
+path. The compiler runtime installed with Conda Python supplies that library,
+but its presence in the prefix does not make it discoverable by Node.
+
+The [proposed upstream packaging repair](../contrib/playwright-python/README.md)
+ships a verified package-sourced libatomic beside Node, with its redistribution
+licenses and a relative search path. It builds a corrected private wheel, not a
+runtime mutation of an existing RCC environment. Ordinary manifests continue to
+declare `robocorp-browser` and its browser-install hook; consumers do not need
+Node overrides, loader variables, library filenames, or Playwright version pins.
+The real application regression is `scripts/qualify_playwright_resolution.py`;
+the independent synthetic cross-provider regression below remains useful.
+
+Node documents libatomic as a Linux system prerequisite from Node 25 onward.
+Recent manylinux policies also permit it as a system library, so its absence is
+not by itself proof of a manylinux violation. Bundling it is the proposed
+producer-owned solution for the self-contained driver. Separately, inspection
+of the published x86_64 wheel's symbols requires a glibc 2.28 platform tag,
+instead of its advertised manylinux1 tag. The repair corrects the wheel filename,
+WHEEL metadata and RECORD, and leaves Windows/macOS wheels unchanged.
 
 [Conda's shared-library contract](https://docs.conda.io/projects/conda-build/en/latest/resources/use-shared-libraries.html)
 uses relative search metadata and advises against environment-wide loader-path
