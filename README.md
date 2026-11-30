@@ -110,13 +110,11 @@ advanced dependency configuration.
 The [release assets](https://github.com/joshyorko/rcc/releases/latest) publish
 executables for these targets:
 
-| Operating system | Architecture | RCC executable |
-| --- | --- | --- |
-| Linux | x86_64 | `rcc-linux64` |
-| Linux | ARM64 | `rcc-linuxarm64` |
-| macOS | Intel x86_64 | `rcc-macos64` |
-| macOS | Apple Silicon ARM64 | `rcc-macosarm64` |
-| Windows | x86_64 | `rcc-windows64.exe` |
+| Operating system | Architectures |
+| --- | --- |
+| Linux | x86_64, ARM64 |
+| macOS | Intel x86_64, Apple Silicon ARM64 |
+| Windows | x86_64 |
 
 A published binary does not qualify every provider combination or native library.
 Environment Artifacts are platform-specific. Check the

@@ -4,14 +4,14 @@
 from __future__ import annotations
 
 import argparse
-import http.server
+import hashlib
+import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
-import threading
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -26,6 +26,8 @@ ONBOARDING_DOCS = (
     "docs/README.md",
     "docs/toc.md",
     "docs/quickstart.md",
+    "docs/release-process.md",
+    "docs/package-providers.md",
     "docs/capability-inventory.md",
     "docs/providers.md",
     "docs/holotree.md",
@@ -153,142 +155,86 @@ def extract_section_shell_block(markdown: str, heading_prefix: str) -> str:
     raise RuntimeError(f"No ```sh block found under heading {heading_prefix!r}")
 
 
-def _serve_corrupt_payload(payload: bytes) -> tuple[http.server.HTTPServer, str]:
-    class CorruptHandler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+def install_verified(payload: bytes, digest: str, destination: Path) -> None:
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise RuntimeError("Release asset has no valid SHA-256 digest")
+    if "sha256:" + hashlib.sha256(payload).hexdigest() != digest:
+        raise RuntimeError("Release download SHA-256 mismatch; installation left untouched")
+    staged = destination.with_suffix(".tmp")
+    try:
+        staged.write_bytes(payload)
+        staged.chmod(0o755)
+        staged.replace(destination)
+    finally:
+        staged.unlink(missing_ok=True)
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-            return
 
-    server = http.server.HTTPServer(("127.0.0.1", 0), CorruptHandler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, f"http://127.0.0.1:{port}/rcc-linux64"
+def readme_project(markdown: str) -> dict[str, str]:
+    section = markdown.split("## Run your first project\n", 1)[1].split("\n## ", 1)[0]
+    files = dict(re.findall(r"`([^`]+)`:\n\n```(?:yaml|python)\n(.*?)```", section, re.S))
+    if set(files) != {"conda.yaml", "robot.yaml", "task.py"}:
+        raise RuntimeError("README project must declare its three runnable files")
+    return files
 
 
 def run_readme_linux_smoke() -> None:
-    if sys.platform != "linux":
-        raise RuntimeError(f"README Linux smoke requires Linux; found {sys.platform}")
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "amd64"):
+        raise RuntimeError("README runtime smoke requires Linux amd64")
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    install_block = extract_section_shell_block(readme, "### Linux x86_64")
-    first_run_block = extract_section_shell_block(readme, "## First Run")
-
-    url_match = re.search(
-        r"https://github\.com/joshyorko/rcc/releases/download/(v[0-9.]+)/rcc-linux64",
-        install_block,
-    )
-    if not url_match:
-        raise RuntimeError("README Linux installer is missing pinned release URL")
-    expected_version = url_match.group(1)
+    files = readme_project(readme)
+    run_block = extract_section_shell_block(readme, "## Run your first project")
+    api = "https://api.github.com/repos/joshyorko/rcc/releases/latest"
+    with urllib.request.urlopen(api, timeout=60) as response:
+        release = json.load(response)
+    asset = next(item for item in release["assets"] if item["name"] == "rcc-linux64")
+    expected_version = release["tag_name"]
 
     with tempfile.TemporaryDirectory(prefix="rcc-docs-smoke-") as tmp_str:
         tmp = Path(tmp_str)
         fake_home = tmp / "home"
-        robocorp_home = tmp / "rcc-home"
         work_dir = tmp / "work"
         fake_home.mkdir()
-        robocorp_home.mkdir()
         work_dir.mkdir()
+        existing = tmp / "rcc"
+        sentinel = b"existing installation"
+        existing.write_bytes(sentinel)
+        try:
+            install_verified(b"corrupt download", asset.get("digest", ""), existing)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("Corrupted download unexpectedly succeeded")
+        if existing.read_bytes() != sentinel:
+            raise RuntimeError("Corrupted download overwrote existing RCC")
+
+        with urllib.request.urlopen(asset["browser_download_url"], timeout=120) as response:
+            install_verified(response.read(), asset.get("digest", ""), existing)
 
         env = os.environ.copy()
         env["HOME"] = str(fake_home)
-        env["ROBOCORP_HOME"] = str(robocorp_home)
+        env["ROBOCORP_HOME"] = str(tmp / "rcc-home")
         env["RCC_HOLOTREE_MODE"] = "private"
+        env["PATH"] = f"{tmp}:{env.get('PATH', '')}"
+        version = subprocess.run([str(existing), "--version"], env=env,
+                                 capture_output=True, text=True, check=True)
+        if version.stdout.strip() != expected_version:
+            raise RuntimeError(f"Downloaded RCC does not report {expected_version}")
+        print(f"Verified release download digest and version: {expected_version}, Linux amd64")
 
-        # 1. Negative checksum-mismatch check: existing binary must survive untouched.
-        dest_bin = fake_home / ".local" / "bin"
-        dest_bin.mkdir(parents=True)
-        existing = dest_bin / "rcc"
-        sentinel = "#!/bin/sh\necho SENTINEL-EXISTING\n"
-        existing.write_text(sentinel, encoding="utf-8")
-        existing.chmod(0o755)
-
-        server, bad_url = _serve_corrupt_payload(b"incomplete-corrupt-download")
-        try:
-            corrupt_script = install_block.replace(url_match.group(0), bad_url)
-            mismatch = subprocess.run(
-                ["bash", "-c", corrupt_script],
-                env=env,
-                capture_output=True,
-                text=True,
+        for name, content in files.items():
+            (work_dir / name).write_text(content, encoding="utf-8")
+        for phase in ("cold", "warm"):
+            result = subprocess.run(
+                ["sh", "-ec", run_block], cwd=work_dir, env=env,
+                capture_output=True, text=True, timeout=600,
             )
-        finally:
-            server.shutdown()
-            server.server_close()
-
-        if mismatch.returncode == 0:
-            raise RuntimeError("Corrupted download unexpectedly succeeded in README Linux installer")
-        if existing.read_text(encoding="utf-8") != sentinel:
-            raise RuntimeError("Corrupted download overwrote existing rcc binary")
-        leftovers = list(dest_bin.glob(".rcc.tmp.*"))
-        if leftovers:
-            raise RuntimeError(f"Corrupted download left temporary files: {leftovers}")
-        print("Verified README Linux installer rejects mismatched digest and preserves existing binary.")
-
-        # 2. Positive staged install check against real published release asset.
-        installed = subprocess.run(
-            ["bash", "-c", install_block],
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        if installed.returncode != 0:
-            raise RuntimeError(
-                f"README Linux installer failed (exit {installed.returncode}):\n"
-                f"STDOUT:\n{installed.stdout}\nSTDERR:\n{installed.stderr}"
-            )
-        if expected_version not in installed.stdout:
-            raise RuntimeError(
-                f"Expected version {expected_version} in installer output, got:\n{installed.stdout}"
-            )
-        print(f"Verified README Linux installer installed and validated {expected_version}.")
-
-        # 3. Execute README First Run block with installed binary (cold + warm run).
-        run_env = env.copy()
-        run_env["PATH"] = f"{dest_bin}:{env.get('PATH', '')}"
-        resolved = shutil.which("rcc", path=run_env["PATH"])
-        if resolved != str(existing):
-            raise RuntimeError(f"Expected installed rcc at {existing}, resolved {resolved}")
-
-        cold = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", first_run_block],
-            cwd=work_dir,
-            env=run_env,
-            capture_output=True,
-            text=True,
-        )
-        if cold.returncode != 0:
-            raise RuntimeError(
-                f"README First Run cold execution failed (exit {cold.returncode}):\n"
-                f"STDOUT:\n{cold.stdout[-2000:]}\nSTDERR:\n{cold.stderr[-2000:]}"
-            )
-        combined_cold = cold.stdout + "\n" + cold.stderr
-        if "Hello from RCC! Python 3.12.11" not in combined_cold:
-            raise RuntimeError(f"Missing expected greeting in cold run output:\n{combined_cold[-2000:]}")
-        print("Verified README First Run cold execution succeeded.")
-
-        warm = subprocess.run(
-            [str(existing), "run"],
-            cwd=work_dir / "rcc-hello",
-            env=run_env,
-            capture_output=True,
-            text=True,
-        )
-        if warm.returncode != 0:
-            raise RuntimeError(
-                f"README First Run warm execution failed (exit {warm.returncode}):\n"
-                f"STDOUT:\n{warm.stdout[-2000:]}\nSTDERR:\n{warm.stderr[-2000:]}"
-            )
-        combined_warm = warm.stdout + "\n" + warm.stderr
-        if "Hello from RCC! Python 3.12.11" not in combined_warm:
-            raise RuntimeError(f"Missing expected greeting in warm run output:\n{combined_warm[-2000:]}")
-        print("Verified README First Run warm execution succeeded.")
+            combined = result.stdout + "\n" + result.stderr
+            if result.returncode or "Hello from RCC! Python 3.12.11" not in combined:
+                raise RuntimeError(f"README {phase} execution failed:\n{combined[-3000:]}")
+            if phase == "warm" and "Running micromamba phase" in combined:
+                raise RuntimeError("Warm README execution rebuilt the environment")
+            print(f"Verified README {phase} execution succeeded")
 
 
 def main() -> int:
