@@ -57,10 +57,10 @@ class ReadinessTests(unittest.TestCase):
             return {'artifacts': [copy.deepcopy(self.artifact)]}
         raise AssertionError('Unexpected API request: ' + url)
 
-    def invoke(self, api=None):
+    def invoke(self, api=None, version=VERSION):
         with patch.object(publication, '_api_get', side_effect=api or self.api), \
              patch.object(publication, 'verify_release_absent', return_value=True):
-            return readiness.create_readiness(self.review, SOURCE, VERSION, 123, self.manifest,
+            return readiness.create_readiness(self.review, SOURCE, version, 123, self.manifest,
                                              'c' * 40, 789, self.output, 'test-token')
 
     def test_complete_audited_evidence_is_ready_for_review_never_publication(self):
@@ -90,6 +90,37 @@ class ReadinessTests(unittest.TestCase):
                 with self.assertRaises(publication.ReleaseGateError): self.invoke()
                 self.assertFalse(self.output.exists())
                 self.jobs, self.run = jobs, run
+
+    def test_prepared_minor_requires_exact_evidence_and_protected_approval(self):
+        minor = 'v18.20.0'
+        with self.assertRaises(publication.ReleaseGateError):
+            self.invoke(version=minor)
+        bundle = self.root / 'minor'
+        bundle.mkdir()
+        self.review = self.root / 'minor-review'
+        with patch.object(fixtures, 'VERSION', minor), patch.object(publication, 'validate_actual_binary_metadata'):
+            self.manifest = fixtures.ReleasePublicationTests().review_fixture(bundle)
+            publication.stage_review_evidence(bundle, self.review, SOURCE, minor, 123,
+                self.manifest, self.artifact, 'c' * 40, 789)
+        for tag in ('v17.20.0', 'v18.18.5', 'v18.20.0', 'v18.21.0'):
+            with self.subTest(tag=tag):
+                self.previous['tag_name'] = tag
+                with self.assertRaisesRegex(publication.ReleaseGateError, 'next patch or next minor'):
+                    self.invoke(version=minor)
+                self.assertFalse(self.output.exists())
+        self.previous['tag_name'] = 'v18.19.12'
+        result = self.invoke(version=minor)
+        self.assertEqual(result['publication']['inputs']['expected_version'], minor)
+        self.assertFalse(result['publication']['authorized'])
+        self.assertEqual(result['publication']['approvalState'], 'OWNER_APPROVAL_REQUIRED')
+
+    def test_patch_skips_and_nonzero_patch_on_minor_increment_deny(self):
+        for tag in ('v18.19.4', 'v18.18.12'):
+            with self.subTest(tag=tag):
+                self.previous['tag_name'] = tag
+                with self.assertRaisesRegex(publication.ReleaseGateError, 'next patch or next minor'):
+                    self.invoke()
+                self.assertFalse(self.output.exists())
 
     def test_stale_main_before_or_during_audit_denies_output(self):
         self.main = 'f' * 40

@@ -6,7 +6,9 @@ The preparation workflow waits for the cross-platform build, full release-candid
 
 Canonical assembly omits the bundle-output Robot fixture's mutable `tmp/output/bundle-output/producer-home` and `tmp/output/bundle-output/homes` trees. It retains their receipts, command logs, immutable replay inputs and all other release evidence; the companion release-candidate artifact retains the complete diagnostic payload. Preparation enforces the publisher's existing expanded limits of 1 GiB per file and 2 GiB total before uploading the canonical bundle. An over-limit preparation must fail before publication approval; do not increase those limits to admit mutable test environments.
 
-For independent review, manual preparation also emits eleven auxiliary per-asset CI artifacts: one for each binary and `index.json`. Each contains that asset, the shared manifest, checksum list, provenance, and an identity record tying source SHA, version, run ID, manifest SHA, asset SHA, and byte size together. Each raw payload is capped at 24 MiB. These sidecars are for reviewers who cannot fetch the larger canonical ZIP through their artifact interface; they are not accepted by the publisher and do not change the release asset set. Each native runtime receipt artifact retains the receipt and test reports. A separate `<platform>-native-binary-review` artifact carries the exact executable used by its runner plus source/platform/version/hash and Go metadata linked to its native receipt. Both artifacts independently retain the same 24 MiB raw-payload cap; the binary sidecar is staged outside the receipt tree so it cannot crowd out runtime evidence. The canonical `rcc-release-preparation` bundle remains the publisher's sole artifact input.
+Manual preparation emits eleven per-asset review sidecars, with one for each binary and one for `index.json`. Each identifies its source SHA, version, run ID, manifest SHA, asset digest and size. Native jobs also emit a runtime receipt with test reports and a separate `<platform>-native-binary-review` sidecar bound to the executed binary. Every downloadable review payload is capped at 24 MiB for reviewers using the 32 MiB download interface.
+
+For a larger executable, the original sidecar contains its identity and `multipart-review.json`. Download that sidecar and all sibling `-part-001`, `-part-002`, … artifacts into separate directories preserving their names. Reconstruct the executable with `python3 scripts/release_publication.py reassemble-review-binary --index-root <downloaded-index-directory> --asset-name rcc-linux64 --output <new-directory>`. The command checks each part and the complete binary against the original identity. Compare that identity with the expected native receipt or release manifest. The publisher consumes only the canonical `rcc-release-preparation` bundle.
 
 Native Environment Artifact acceptance is recorded in `output.xml` beside each
 `native-runtime-receipt.json`. Nested reports such as `micromamba/output.xml`
@@ -45,14 +47,16 @@ permits only git objects, the singleton branch, and draft PR creation/text.
 
 The authoritative version baseline is the latest stable **published release's
 tag commit**, verified in main history, never a Release Please manifest or
-`target_commitish`. Initially only the same version or next patch is accepted.
-An existing source-only next-patch heading is preserved, including authored
+`target_commitish`. The controller proposes the next patch by default. To select the immediately
+following minor with patch zero, merge a reviewed metadata PR setting
+`common/version.go` and the first versioned changelog heading to that version.
+An existing source-only candidate heading is preserved, including authored
 safety/migration notes and anchors; one marked generated block is replaced.
 Historical sections remain byte-for-byte unchanged. The source commit date
 supplies a missing heading date, not an unsupported publication claim. Go's
 grouped backtick constant retains its v prefix with an inline updater marker.
-Minor/major policy overrides are deliberately unsupported and fail closed until
-a separately reviewed policy change. Merged branch commits provide linked
+Commit messages and workflow inputs cannot select a minor. Major versions and
+skipped increments fail closed. Merged branch commits provide linked
 source facts; aggregate merge messages are excluded to avoid duplicate notes.
 
 Only `release-please--branches--main` is maintained. Refresh commits fast-forward
@@ -159,7 +163,7 @@ asset/binary metadata and full evidence audits, then emits a small
 `rcc-release-readiness-<run>-<source>` JSON artifact. With the default false,
 older main-ancestor preparation review remains unchanged. Readiness is stricter:
 the prepared source must still equal current main, its version must be the next
-patch after the stable published release, and the candidate tag/release must be
+patch or the reviewed next minor after the stable published release, and the candidate tag/release must be
 absent. It rechecks main, published tag, preparation attempt, artifact identity
 and all successful required jobs before writing the receipt. A rerun, moved
 baseline, stale source, changed evidence or collision fails closed without a

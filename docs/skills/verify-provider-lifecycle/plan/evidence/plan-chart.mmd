@@ -1,0 +1,31 @@
+---
+title: "Ordered provider construction and publication"
+---
+stateDiagram-v2
+  s0: parse
+  s1: explicit
+  s2: legacy
+  s3: old rejected
+  s4: failed
+  s5: legacy bytes
+  s6: Staging prefix: 0 layers available
+  s7: Staging prefix: 1 layers available
+  s8: Staging prefix: 2 layers available
+  s9: validated
+  s10: ready
+  [*] --> s0
+  s0 --> s1: read manifest
+  s0 --> s2: read manifest
+  s0 --> s3: read manifest
+  s1 --> s4: stop on error
+  s1 --> s6: restore longest available parent
+  s1 --> s8: restore longest available parent
+  s1 --> s7: restore longest available parent
+  s2 --> s5: serialize legacy blueprint
+  s6 --> s4: stop on error
+  s6 --> s7: install and inspect ownership
+  s7 --> s4: install and inspect ownership or stop on error
+  s7 --> s8: install and inspect ownership
+  s8 --> s4: stop on error
+  s8 --> s9: activate and validate
+  s9 --> s10: record final blueprint

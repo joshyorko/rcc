@@ -1,0 +1,32 @@
+Error: Invariant LegacyUnchanged is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "parse"
+/\ built = 0
+/\ finished = FALSE
+
+State 2: <Parse line 15, col 10 to line 17, col 67 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "legacy"
+/\ built = 0
+/\ finished = FALSE
+
+State 3: <Legacy line 18, col 11 to line 19, col 68 of module OrderedPlan>
+/\ input = "same"
+/\ skipped = 0
+/\ clean = TRUE
+/\ cached = {}
+/\ phase = "changed legacy bytes"
+/\ built = 0
+/\ finished = FALSE
+
+113 states generated, 113 distinct states found, 83 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 3 (minimum is 3, the maximum 3 and the 95th percentile is 3).

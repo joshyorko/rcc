@@ -125,10 +125,16 @@ var holotreePrebuildCmd = &cobra.Command{
 			if err != nil {
 				failed += 1
 				pretty.Warning("%d/%d: Holotree recording error: %v", at+1, total, err)
-			} else {
-				for _, hash := range environment.FingerprintLayers() {
+			} else if exporting {
+				hashes, err := environment.CatalogFingerprints()
+				if err != nil {
+					failed++
+					pretty.Warning("Cannot select catalogs for %q: %v", configfile, err)
+					continue
+				}
+				for _, hash := range hashes {
 					key := htfs.CatalogName(hash)
-					if exporting && !set.Member(success, key) {
+					if !set.Member(success, key) {
 						success = append(success, key)
 						pretty.Note("Added catalog %q to be exported.", key)
 					}

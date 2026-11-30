@@ -122,18 +122,96 @@ func fillDependencies(context, targetFolder string, seen map[string]string, coll
 	return collector, nil
 }
 
+func providerLayerInventoryPath(prefix string, layer int) string {
+	return filepath.Join(prefix, fmt.Sprintf("rcc-provider-pypi-layer-%d.json", layer))
+}
+
+// Record the installer that added each distribution before publishing its layer.
+// Exclusive creation protects files already supplied by a package.
+func recordPyPILayer(prefix string, index int, names []string) error {
+	f, err := os.OpenFile(providerLayerInventoryPath(prefix, index), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(names)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func (it *Environment) FreezeInstalledDependencies(prefix string, fixed dependencies) (*Environment, error) {
+	var owners map[string]int
+	if it.ProviderPlan != nil {
+		hasOwnerRecord := false
+		for index := range it.ProviderPlan.Layers {
+			body, err := os.ReadFile(providerLayerInventoryPath(prefix, index))
+			if os.IsNotExist(err) && !hasOwnerRecord {
+				continue // Older prefixes have no per-layer provenance.
+			}
+			if err != nil {
+				return nil, err
+			}
+			var names []string
+			if err := json.Unmarshal(body, &names); err != nil {
+				return nil, err
+			}
+			if owners == nil {
+				owners = make(map[string]int)
+			}
+			if index == 0 {
+				hasOwnerRecord = true
+			}
+			for _, name := range names {
+				name = providerPackageName(name)
+				if previous, exists := owners[name]; exists && previous != index {
+					return nil, fmt.Errorf("multiple provider layers claim %q", name)
+				}
+				owners[name] = index
+			}
+		}
+	}
+	frozen := it.freezeDependencies(fixed, owners)
+	return frozen, frozen.freezeError
+}
+
 func GoldenMasterFilename(targetFolder string) string {
 	return filepath.Join(targetFolder, "golden-ee.yaml")
 }
 
 func goldenMaster(targetFolder string, pipUsed bool) (err error) {
+	return goldenMasterWithMicromamba(targetFolder, pipUsed, BinMicromamba())
+}
+
+func goldenMasterWithMicromamba(targetFolder string, pipUsed bool, micromamba string) error {
+	return goldenMasterWithCondaCommand(targetFolder, pipUsed, micromamba, "list", "--json")
+}
+func goldenMasterWithCondaCommand(targetFolder string, pipUsed bool, command ...string) (err error) {
+	return goldenMasterWithCondaAndUV(targetFolder, pipUsed, "", "", command...)
+}
+
+func goldenMasterWithCondaAndUV(targetFolder string, pipUsed bool, uv, python string, command ...string) (err error) {
 	defer fail.Around(&err)
 
 	seen := make(map[string]string)
 	collector := make(dependencies, 0, 100)
-	collector, err = fillDependencies("mamba", targetFolder, seen, collector, BinMicromamba(), "list", "--json")
-	fail.On(err != nil, "Failed to list micromamba dependencies, reason: %v", err)
-	if pipUsed {
+	collector, err = fillDependencies("mamba", targetFolder, seen, collector, command...)
+	fail.On(err != nil, "Failed to list Conda dependencies, reason: %v", err)
+	if uv != "" {
+		environment := uvCommandEnvironment(CondaExecutionEnvironment(targetFolder, nil, true), "UV_PYTHON_DOWNLOADS=never")
+		task := shell.New(environment, ".", uvPipListCommand(uv, python, targetFolder)...)
+		out, _, captureErr := task.CaptureOutput()
+		fail.On(captureErr != nil, "Failed to list uv dependencies, reason: %v", captureErr)
+		listing, parseErr := parseDependencies("pypi", []byte(out))
+		fail.On(parseErr != nil, "Failed to parse uv dependencies, reason: %v", parseErr)
+		for _, entry := range listing {
+			if seen[strings.ToLower(entry.Name)] != entry.Version {
+				collector = append(collector, entry)
+				seen[strings.ToLower(entry.Name)] = entry.Version
+			}
+		}
+	} else if pipUsed {
 		collector, err = fillDependencies("pypi", targetFolder, seen, collector, "pip", "list", "--isolated", "--local", "--format", "json")
 		fail.On(err != nil, "Failed to list pip dependencies, reason: %v", err)
 	}

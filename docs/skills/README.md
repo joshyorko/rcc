@@ -17,6 +17,7 @@ Inside this checkout, repository-local guidance is authoritative for RCC impleme
 - [`verify-lease-reclamation`](verify-lease-reclamation/SKILL.md): active/ambiguous lease protection, dry-run and ordered reclamation.
 - [`verify-process-execution`](verify-process-execution/SKILL.md): executable selection, direct-child supervision, reaping and lease cleanup.
 - [`verify-bundle-flow`](verify-bundle-flow/SKILL.md): task result versus output finalization and command result.
+- [`verify-provider-lifecycle`](verify-provider-lifecycle/SKILL.md): explicit provider identity and admission, executable publication, ordered prefix reuse and build readiness.
 - [`verify-provider-recovery`](verify-provider-recovery/SKILL.md): committed journal replay and deferred provider initialization.
 
 These skills partition the artifact execution pipeline; they do not prove all RCC
@@ -25,7 +26,8 @@ recipes. Existing admission/metadata models remain under `docs/formal/`;
 new models live inside their owning skills. Run each fixed/broken/restored gate
 and use `$statechart` to inspect its view. Cross-process tests are implementation
 evidence; model exploration is an abstract safety check, not a proof of Go.
-Apart from the regular-file bindings in `verify-package-content`, legacy conda solving/holotree construction (`conda/`, `htfs/`), cloud authentication
+Apart from the regular-file bindings in `verify-package-content`, solver
+internals, the legacy Holotree materializer, cloud authentication
 (`cloud/`), and legacy robot preparation (`operations/running.go:LoadTaskWithEnvironment`)
 are outside these finite models. Treat their behavior as unmodeled, not verified.
 

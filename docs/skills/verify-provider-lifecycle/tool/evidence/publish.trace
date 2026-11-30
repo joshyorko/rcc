@@ -1,0 +1,49 @@
+Error: Invariant VerifiedPublication is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 2: <Acquire line 11, col 15 to line 12, col 123 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {"A"}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 3: <Stage line 13, col 13 to line 15, col 93 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {"A"}
+/\ temp = [A |-> "partial", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 4: <Rename line 19, col 14 to line 21, col 84 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {"A"}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "partial"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+84 states generated, 51 distinct states found, 39 states left on queue.
+The depth of the complete state graph search is 4.
+The average outdegree of the complete state graph is 5 (minimum is 1, the maximum 9 and the 95th percentile is 9).

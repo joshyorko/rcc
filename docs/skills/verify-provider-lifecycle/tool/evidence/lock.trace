@@ -1,0 +1,38 @@
+Error: Invariant SingleWriter is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ seen = 0
+/\ holders = {}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 2: <Acquire line 11, col 15 to line 12, col 123 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {"A"}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+State 3: <Acquire line 11, col 15 to line 12, col 123 of module ProviderLifecycle>
+/\ seen = 0
+/\ holders = {"A", "B"}
+/\ temp = [A |-> "empty", B |-> "empty"]
+/\ published = "old"
+/\ identity = 0
+/\ verified = FALSE
+/\ admitted = FALSE
+/\ link = FALSE
+/\ candidate = [valid |-> TRUE, version |-> TRUE, digest |-> TRUE, protocol |-> TRUE]
+
+16 states generated, 12 distinct states found, 9 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 9 (minimum is 9, the maximum 9 and the 95th percentile is 9).

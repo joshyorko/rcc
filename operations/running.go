@@ -107,8 +107,10 @@ func FreezeEnvironmentListing(label string, config robot.Robot) {
 		common.Log("Could not read %q, reason: %v", config.CondaConfigFile(), err)
 		return
 	}
-	frozen := env.FreezeDependencies(listing)
-	err = frozen.SaveAs(config.FreezeFilename())
+	frozen, err := env.FreezeInstalledDependencies(label, listing)
+	if err == nil {
+		err = frozen.SaveAs(config.FreezeFilename())
+	}
 	if err != nil {
 		common.Log("Could not save %q, reason: %v", config.FreezeFilename(), err)
 	}
