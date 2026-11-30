@@ -189,6 +189,52 @@ metadata controller's App-created PR and exact-head CI. Until that acceptance,
 use the existing owner-dispatched exact-main preparation, then this optional
 readiness audit. The publisher and its protected environment remain unchanged.
 
+## Verify a release download
+
+For direct installation, select an exact tag on the
+[official Releases page](https://github.com/joshyorko/rcc/releases).
+Download the RCC executable for your OS and architecture to a temporary directory.
+Keep your existing installation until verification succeeds.
+
+Read the asset metadata for that same tag at
+`https://api.github.com/repos/joshyorko/rcc/releases/tags/TAG`, replacing `TAG`
+with the selected tag. Find the exact filename in `assets` and record its
+`digest`, which must have the form `sha256:` followed by 64 hexadecimal characters.
+Do not mix metadata and binaries from different releases. If a digest is absent,
+stop rather than install an unchecked download.
+
+Calculate the downloaded file's SHA-256 using your platform's command:
+
+```sh
+# Linux, in the temporary download directory:
+sha256sum rcc-linux64
+# For Linux ARM64, use rcc-linuxarm64 instead.
+```
+
+```sh
+# macOS Apple Silicon:
+shasum -a 256 rcc-macosarm64
+# For Intel macOS, use rcc-macos64 instead.
+```
+
+```powershell
+# Windows PowerShell:
+(Get-FileHash .\rcc-windows64.exe -Algorithm SHA256).Hash.ToLower()
+```
+
+Compare the complete calculated hash with the hexadecimal part of the asset's
+`digest`. If they differ, do not run or install the file. After a match, Unix
+users can mark the file executable with `chmod 0755 <downloaded-file>` and install
+it as `rcc` in a user-owned directory on `PATH`. Windows users can install it as
+`rcc.exe` in a user-owned directory on `PATH`.
+
+Homebrew performs its own download checksum verification using the
+[maintained cask](https://github.com/joshyorko/homebrew-tools/blob/main/Casks/rcc.rb).
+The release preparation manifest, `evidence/SHA256SUMS`, provenance, and native
+runtime receipts described above are maintainer review evidence; they are not
+all separate public release assets. Public asset digests verify integrity against
+GitHub metadata, not independent publisher identity. See the signing limits below.
+
 ## Signing limits
 
 This workflow verifies source, version, target architecture, checksums, and runtime receipts. It does not introduce a new signing or attestation policy and does not claim that every platform binary has a verified publisher signature. Go's Darwin ARM64 linker produces ad hoc code-integrity signatures; those signatures do not establish publisher identity. The build has no vendor-signing step for Darwin AMD64, Windows, or Linux binaries. Review signing requirements and platform-specific signature evidence separately before publication.
