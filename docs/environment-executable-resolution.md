@@ -30,6 +30,9 @@ keeps stdout for the execution receipt and does not forward child output.
 Receipts expose exit/status and lease identity, including failed lookup in
 inherit-streams mode. No source-CWD extension is included.
 
+Native shared-library resolution is a separate contract; see
+[environment-owned native libraries](environment-native-libraries.md).
+
 ## Verification
 
 Run focused Go tests, then the real CLI Robot suite:

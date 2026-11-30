@@ -48,7 +48,8 @@ type Environment struct {
 // ProviderPlan is the canonical ordered package installation plan. A nil plan
 // preserves the historical implicit micromamba/pip behavior.
 type ProviderPlan struct {
-	Layers []ProviderLayer
+	Layers               []ProviderLayer
+	LinuxNativeLibraries []string
 }
 
 type ProviderLayer struct {
@@ -418,7 +419,7 @@ func (it *Environment) FromDependencies(fixed dependencies) (*Environment, bool)
 }
 
 func freezeProviderPlan(plan *ProviderPlan, fixed dependencies) (*ProviderPlan, bool) {
-	result := &ProviderPlan{Layers: make([]ProviderLayer, len(plan.Layers))}
+	result := &ProviderPlan{Layers: make([]ProviderLayer, len(plan.Layers)), LinuxNativeLibraries: append([]string(nil), plan.LinuxNativeLibraries...)}
 	pypiVersions := make(map[string]string)
 	for _, installed := range fixed {
 		if installed.Origin == "pypi" {
@@ -789,6 +790,9 @@ func (it *Environment) ProviderLayerKeys() ([]string, error) {
 	keys := make([]string, 0, len(it.ProviderPlan.Layers))
 	var canonical strings.Builder
 	fmt.Fprintf(&canonical, "rcc-provider-plan-v1/%s/%s\n", runtime.GOOS, runtime.GOARCH)
+	if len(it.ProviderPlan.LinuxNativeLibraries) > 0 {
+		fmt.Fprintf(&canonical, "linux-native-libraries-v1:%q\n", it.ProviderPlan.LinuxNativeLibraries)
+	}
 	for i, layer := range it.ProviderPlan.Layers {
 		if strings.TrimSpace(layer.Provider) == "" || strings.TrimSpace(layer.Version) == "" {
 			return nil, fmt.Errorf("provider layer %d requires provider and version", i)

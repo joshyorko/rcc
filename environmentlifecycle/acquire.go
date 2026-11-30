@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/joshyorko/rcc/artifactprovider"
 	"github.com/joshyorko/rcc/common"
@@ -124,6 +125,13 @@ func acquireVerifiedContentLockedWithLocal(ctx context.Context, artifactDigest e
 	legacyBlueprint, err := readProviderObject(ctx, local, manifest.LegacyBlueprint.Descriptor)
 	if err != nil {
 		return verifiedContent{}, fmt.Errorf("read cached legacy blueprint: %w", err)
+	}
+	features, err := environmentartifact.BlueprintFeatures(legacyBlueprint)
+	if err != nil {
+		return verifiedContent{}, err
+	}
+	if !slices.Equal(features, manifest.Requirements.RequiredFeatures) {
+		return verifiedContent{}, fmt.Errorf("manifest execution features differ from blueprint")
 	}
 	if common.BlueprintHash(legacyBlueprint) != manifest.LegacyBlueprint.LegacyBlueprintKey {
 		return verifiedContent{}, fmt.Errorf("legacy blueprint bytes do not match compatibility key")

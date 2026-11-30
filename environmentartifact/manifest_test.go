@@ -237,3 +237,33 @@ func TestDecodeManifestRejectsNullRequiredFeatures(t *testing.T) {
 		t.Fatal("requiredFeatures:null accepted as a distinct no-feature identity")
 	}
 }
+
+func TestManifestNativeLibraryFeatureAdmission(t *testing.T) {
+	for _, features := range [][]string{{LinuxNativeLibrarySearchV1}, {"unknown-native-feature"}, {LinuxNativeLibrarySearchV1, LinuxNativeLibrarySearchV1}} {
+		input := testManifestInput(t)
+		input.Requirements.RequiredFeatures = features
+		_, content, err := NewManifest(input)
+		if len(features) == 1 && features[0] == LinuxNativeLibrarySearchV1 {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := DecodeManifest(content); err != nil {
+				t.Fatal(err)
+			}
+		} else if err == nil {
+			t.Fatalf("accepted unsupported features: %v", features)
+		}
+	}
+	for _, blueprint := range []struct {
+		body string
+		want int
+	}{
+		{"dependencies: [python]\n", 0},
+		{"dependencies: rcc-provider-plan-v1\nrcc:\n  linux-native-libraries: [libdemo.so.1]\n", 1},
+	} {
+		features, err := BlueprintFeatures([]byte(blueprint.body))
+		if err != nil || len(features) != blueprint.want {
+			t.Fatalf("blueprint features %v %v", features, err)
+		}
+	}
+}

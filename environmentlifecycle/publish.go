@@ -93,6 +93,10 @@ func Publish(ctx context.Context, request PublishRequest) (PublishResult, error)
 		return PublishResult{}, err
 	}
 
+	features, err := environmentartifact.BlueprintFeatures(build.LegacyBlueprint)
+	if err != nil {
+		return PublishResult{}, err
+	}
 	specificationDescriptor := descriptorFor(environmentartifact.SpecificationMediaType, build.SpecificationBytes)
 	indexDescriptor := descriptorFor(environmentartifact.ObjectIndexMediaType, inventory.IndexBytes)
 	manifest, manifestBytes, err := environmentartifact.NewManifest(environmentartifact.ManifestInput{
@@ -111,7 +115,7 @@ func Publish(ctx context.Context, request PublishRequest) (PublishResult, error)
 		Catalogs:    []environmentartifact.CatalogDescriptor{inventory.Catalog},
 		ObjectIndex: indexDescriptor,
 		Requirements: environmentartifact.Requirements{
-			CatalogReader: "v12", Encoding: "gzip", LegacyLogicalDigestAlgorithm: "sha256", RequiredFeatures: []string{},
+			CatalogReader: "v12", Encoding: "gzip", LegacyLogicalDigestAlgorithm: "sha256", RequiredFeatures: features,
 			Compatibility: build.Compatibility,
 		},
 	})

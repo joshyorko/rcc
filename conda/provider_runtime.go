@@ -204,6 +204,23 @@ func providerPlanLayers(env *Environment, prefix string, output io.Writer, skip 
 			used = true
 		}
 	}
-	ok, fatal := postInstallLayer("provider-plan", env.PostInstall, prefix, common.Stopwatch("post-install"), output)
+	if len(env.ProviderPlan.LinuxNativeLibraries) > 0 {
+		// Partial snapshots replace identity.yaml with their restore marker.
+		// Bind the runtime policy to the full plan before user post-install.
+		blueprint, err := env.AsYaml()
+		if err != nil {
+			_, _ = fmt.Fprintln(output, err)
+			return false, true, false, ""
+		}
+		if err := writeNativeLibraryIdentity(prefix, []byte(blueprint)); err != nil {
+			_, _ = fmt.Fprintln(output, err)
+			return false, true, false, ""
+		}
+	}
+	if err := prepareNativeLibraries(prefix, env.ProviderPlan.LinuxNativeLibraries); err != nil {
+		_, _ = fmt.Fprintln(output, err)
+		return false, true, false, ""
+	}
+	ok, fatal := postInstallLayer("provider-plan", env.PostInstall, prefix, common.Stopwatch("post-install"), output, len(env.ProviderPlan.LinuxNativeLibraries) > 0)
 	return ok, fatal, used, python
 }

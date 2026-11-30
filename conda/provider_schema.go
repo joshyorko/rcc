@@ -98,17 +98,19 @@ func normalizeShorthand(data []byte, actions, dev bool) (providerPlanYaml, error
 		Pypi  string `yaml:"pypi"`
 	}
 	var input struct {
-		Version      int                  `yaml:"schema-version"`
-		Managers     managers             `yaml:"package-managers"`
-		Channels     []string             `yaml:"channels"`
-		Dependencies interface{}          `yaml:"dependencies"`
-		Dev          *packageDependencies `yaml:"dev-dependencies"`
+		Version              int                  `yaml:"schema-version"`
+		LinuxNativeLibraries []string             `yaml:"linux-native-libraries,omitempty"`
+		Managers             managers             `yaml:"package-managers"`
+		Channels             []string             `yaml:"channels"`
+		Dependencies         interface{}          `yaml:"dependencies"`
+		Dev                  *packageDependencies `yaml:"dev-dependencies"`
 	}
 	var out providerPlanYaml
 	if err := yaml.UnmarshalStrict(data, &input); err != nil {
 		return out, err
 	}
 	out.SchemaVersion = input.Version
+	out.LinuxNativeLibraries = input.LinuxNativeLibraries
 	raw, err := yaml.Marshal(input.Dependencies)
 	if err != nil {
 		return out, err
@@ -170,11 +172,11 @@ func (p *providerPlanYaml) plan() *ProviderPlan {
 	for _, l := range p.Layers {
 		layers = append(layers, ProviderLayer{Policy: l.Policy, ToolLock: l.ToolLock, NativeToolPin: l.NativeToolPin, Provider: l.Provider, Version: l.Version, Channels: append([]string(nil), l.Channels...), Packages: append([]string(nil), l.Packages...)})
 	}
-	return &ProviderPlan{Layers: layers}
+	return &ProviderPlan{Layers: layers, LinuxNativeLibraries: append([]string(nil), p.LinuxNativeLibraries...)}
 }
 
 func providerPlanFrom(p *ProviderPlan) *providerPlanYaml {
-	out := &providerPlanYaml{SchemaVersion: 1}
+	out := &providerPlanYaml{SchemaVersion: 1, LinuxNativeLibraries: append([]string(nil), p.LinuxNativeLibraries...)}
 	for _, l := range p.Layers {
 		out.Layers = append(out.Layers, ProviderLayerYaml{Policy: l.Policy, ToolLock: l.ToolLock, NativeToolPin: l.NativeToolPin, Provider: l.Provider, Version: l.Version, Channels: append([]string(nil), l.Channels...), Packages: append([]string(nil), l.Packages...)})
 	}
@@ -182,6 +184,9 @@ func providerPlanFrom(p *ProviderPlan) *providerPlanYaml {
 }
 
 func (p *providerPlanYaml) validate() error {
+	if err := validateNativeLibraries(p.LinuxNativeLibraries); err != nil {
+		return err
+	}
 	if p.SchemaVersion != 1 {
 		return fmt.Errorf("unsupported package provider schema version %d", p.SchemaVersion)
 	}

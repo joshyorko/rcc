@@ -458,7 +458,7 @@ func uvNativeHolotreeLayers(requirementsText string, finalEnv *Environment, targ
 		fmt.Fprintf(planWriter, "\n---  pip plan skipped, layer exists  ---\n\n")
 	}
 	if skip < SkipPostinstallLayer {
-		success, fatal = postInstallLayer(fingerprints[2], finalEnv.PostInstall, targetFolder, stopwatch, planWriter)
+		success, fatal = postInstallLayer(fingerprints[2], finalEnv.PostInstall, targetFolder, stopwatch, planWriter, false)
 		if !success {
 			return success, fatal, pipUsed, python
 		}

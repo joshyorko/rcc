@@ -62,10 +62,14 @@ func (it *LocalMaterializer) ExecutionHandle(ctx context.Context, lease Lease, c
 			return ExecutionHandle{}, err
 		}
 	}
+	environment, err := conda.NativeLibraryEnvironment(record.Path, conda.CondaExecutionEnvironment(record.Path, nil, true))
+	if err != nil {
+		return ExecutionHandle{}, err
+	}
 	return ExecutionHandle{
 		ArtifactDigest: lease.ArtifactDigest, MaterializationID: lease.MaterializationID,
 		LeaseID: lease.ID, CWD: record.Path, Executable: executable,
-		Environment: conda.CondaExecutionEnvironment(record.Path, nil, true), CacheHit: CacheLocalMaterialization,
+		Environment: environment, CacheHit: CacheLocalMaterialization,
 		Verification: lease.Verification,
 	}, nil
 }

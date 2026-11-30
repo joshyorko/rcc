@@ -132,6 +132,8 @@ func holotreeExpandEnvironment(userFiles []string, packfile, environment, worksp
 		env = append(env, fmt.Sprintf("RC_WORKSPACE_ID=%s", workspaceId))
 	}
 
+	env, err = conda.NativeLibraryEnvironment(path, env)
+	pretty.Guard(err == nil, 6, "Native library policy: %v", err)
 	return removeUnwanted(env)
 }
 

@@ -41,8 +41,9 @@ func (it *internalPackage) AsEnvironment(devDependencies bool) *Environment {
 }
 
 type providerPlanYaml struct {
-	SchemaVersion int                 `yaml:"schema-version"`
-	Layers        []ProviderLayerYaml `yaml:"layers"`
+	SchemaVersion        int                 `yaml:"schema-version"`
+	LinuxNativeLibraries []string            `yaml:"linux-native-libraries,omitempty"`
+	Layers               []ProviderLayerYaml `yaml:"layers"`
 }
 
 type ProviderLayerYaml struct {

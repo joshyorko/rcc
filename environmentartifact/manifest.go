@@ -167,8 +167,13 @@ func (it Manifest) Validate() error {
 	if !strings.HasSuffix(it.Catalogs[0].LegacyName, "v12."+it.Platform.RCCPlatform) {
 		return fmt.Errorf("catalog platform does not match manifest platform")
 	}
-	if it.Requirements.CatalogReader != "v12" || it.Requirements.Encoding != "gzip" || it.Requirements.LegacyLogicalDigestAlgorithm != "sha256" || len(it.Requirements.RequiredFeatures) != 0 {
+	if it.Requirements.CatalogReader != "v12" || it.Requirements.Encoding != "gzip" || it.Requirements.LegacyLogicalDigestAlgorithm != "sha256" {
 		return fmt.Errorf("unsupported manifest requirements")
+	}
+	for i, feature := range it.Requirements.RequiredFeatures {
+		if feature != LinuxNativeLibrarySearchV1 || i != 0 || it.Platform.OS != "linux" {
+			return fmt.Errorf("unsupported manifest required feature %q", feature)
+		}
 	}
 	if err := it.Requirements.Compatibility.Validate(); err != nil {
 		return fmt.Errorf("invalid compatibility requirements: %w", err)
@@ -180,7 +185,7 @@ func (it Manifest) Validate() error {
 		return fmt.Errorf("compatibility requirements contradict manifest platform")
 	}
 	if it.Requirements.RequiredFeatures == nil {
-		return fmt.Errorf("requiredFeatures must be a canonical empty array")
+		return fmt.Errorf("requiredFeatures must be a canonical array")
 	}
 	for _, descriptor := range []Descriptor{it.Specification.Descriptor, it.LegacyBlueprint.Descriptor, it.Catalogs[0].Descriptor, it.ObjectIndex} {
 		if descriptor.Digest.hex == "" || descriptor.Size < 0 || descriptor.MediaType == "" {

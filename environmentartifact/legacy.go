@@ -42,7 +42,11 @@ func WrapLegacyV12(input LegacyV12Input) (Manifest, []byte, map[string][]byte, e
 	if err := VerifyDescriptor(Descriptor{Digest: DigestBytes(indexBytes), Size: int64(len(indexBytes))}, input.IndexBytes); err != nil {
 		return Manifest{}, nil, nil, err
 	}
-	manifest, manifestBytes, err := NewManifest(ManifestInput{Specification: input.Specification, LegacyBlueprint: input.LegacyBlueprint, Platform: input.Platform, Builder: input.Builder, Catalogs: []CatalogDescriptor{input.Catalog}, ObjectIndex: Descriptor{MediaType: ObjectIndexMediaType, Digest: DigestBytes(input.IndexBytes), Size: int64(len(input.IndexBytes))}, Requirements: Requirements{CatalogReader: "v12", Encoding: "gzip", LegacyLogicalDigestAlgorithm: "sha256", RequiredFeatures: []string{}, Compatibility: input.Compatibility}})
+	features, err := BlueprintFeatures(input.LegacyBlueprintBytes)
+	if err != nil {
+		return Manifest{}, nil, nil, err
+	}
+	manifest, manifestBytes, err := NewManifest(ManifestInput{Specification: input.Specification, LegacyBlueprint: input.LegacyBlueprint, Platform: input.Platform, Builder: input.Builder, Catalogs: []CatalogDescriptor{input.Catalog}, ObjectIndex: Descriptor{MediaType: ObjectIndexMediaType, Digest: DigestBytes(input.IndexBytes), Size: int64(len(input.IndexBytes))}, Requirements: Requirements{CatalogReader: "v12", Encoding: "gzip", LegacyLogicalDigestAlgorithm: "sha256", RequiredFeatures: features, Compatibility: input.Compatibility}})
 	if err != nil {
 		return Manifest{}, nil, nil, err
 	}

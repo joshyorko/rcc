@@ -465,8 +465,14 @@ func pipLayer(fingerprint, requirementsText, targetFolder string, stopwatch fmt.
 	return true, false, pipUsed, python
 }
 
-func postInstallLayer(fingerprint string, postInstall []string, targetFolder string, stopwatch fmt.Stringer, planWriter io.Writer) (bool, bool) {
+func postInstallLayer(fingerprint string, postInstall []string, targetFolder string, stopwatch fmt.Stringer, planWriter io.Writer, nativeLibraries bool) (bool, bool) {
 	assertStageFolder(targetFolder)
+	if !nativeLibraries {
+		if err := prepareNativeLibraries(targetFolder, nil); err != nil {
+			fmt.Fprintln(planWriter, err)
+			return false, true
+		}
+	}
 	common.TimelineBegin("Layer: post install scripts [%s]", fingerprint)
 	defer common.TimelineEnd()
 
@@ -483,7 +489,18 @@ func postInstallLayer(fingerprint string, postInstall []string, targetFolder str
 				return false, false
 			}
 			common.Debug("Running post install script '%s' ...", script)
-			_, err = LiveExecution(planWriter, targetFolder, scriptCommand...)
+			environment, policyErr := NativeLibraryEnvironment(targetFolder, CondaExecutionEnvironment(targetFolder, nil, true))
+			if policyErr != nil {
+				fmt.Fprintln(planWriter, policyErr)
+				return false, true
+			}
+			executable, found := HolotreePath(targetFolder).Which(scriptCommand[0], FileExtensions)
+			if !found {
+				fmt.Fprintf(planWriter, "Cannot find command: %v\n", scriptCommand[0])
+				return false, false
+			}
+			scriptCommand[0] = executable
+			_, err = liveExecutionWithEnvironment(planWriter, targetFolder, environment, scriptCommand...)
 			if err != nil {
 				common.Fatal("post-install", err)
 				common.Log("%sScript '%s' failure: %v%s", pretty.Red, script, err, pretty.Reset)
@@ -553,7 +570,7 @@ func holotreeLayers(condaYaml, requirementsText string, finalEnv *Environment, t
 		fmt.Fprintf(planWriter, "\n---  pip plan skiped, layer exists  ---\n\n")
 	}
 	if skip < SkipPostinstallLayer {
-		success, fatal = postInstallLayer(fingerprints[2], finalEnv.PostInstall, targetFolder, stopwatch, planWriter)
+		success, fatal = postInstallLayer(fingerprints[2], finalEnv.PostInstall, targetFolder, stopwatch, planWriter, false)
 		if !success {
 			return success, fatal, pipUsed, python
 		}

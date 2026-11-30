@@ -323,6 +323,10 @@ func ExecuteTask(flags *RunFlags, template []string, config robot.Robot, todo ro
 			environment = append(environment, fmt.Sprintf("%s=%s", key, value))
 		}
 	}
+	environment, err = conda.NativeLibraryEnvironment(label, environment)
+	if err != nil {
+		pretty.Exit(9, "Native library policy: %v", err)
+	}
 	before := make(map[string]string)
 	beforeHash, beforeErr := conda.DigestFor(label, before)
 	outputDir, err := pathlib.EnsureDirectory(config.ArtifactDirectory())
