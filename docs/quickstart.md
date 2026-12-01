@@ -27,9 +27,9 @@ export RCC_HOLOTREE_MODE=private
 
 ## 1. Verify your installation
 
-Install `rcc` using the checksum-verified staged commands in the
-[root README](../README.md#install-rcc-v181911), then confirm the binary
-version:
+Install `rcc` using the [root README](../README.md#install) and follow
+[release download verification](release-process.md#verify-a-release-download)
+for direct downloads. Confirm the binary version:
 
 ```sh
 rcc --version

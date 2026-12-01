@@ -10,6 +10,7 @@ on:
       - "scripts/toc.py"
       - "scripts/test_toc.py"
       - "scripts/docs_smoke.py"
+      - "scripts/test_docs_smoke.py"
       - ".github/workflows/docs-smoke.yml"
   push:
     branches:
@@ -20,6 +21,7 @@ on:
       - "scripts/toc.py"
       - "scripts/test_toc.py"
       - "scripts/docs_smoke.py"
+      - "scripts/test_docs_smoke.py"
       - ".github/workflows/docs-smoke.yml"
   workflow_dispatch:
 
@@ -40,9 +42,9 @@ jobs:
 
       - name: Run Python doc & TOC unit tests
         run: |
-          python3 -m unittest scripts/test_toc.py -v
+          python3 -m unittest scripts/test_toc.py scripts/test_docs_smoke.py -v
           python3 -m unittest scripts/test_validate_agent_docs.py -v
           python3 scripts/validate_agent_docs.py
 
-      - name: Verify links, TOC idempotence, staged installer, and README First Run
+      - name: Verify links, TOC, release download integrity, and README example
         run: python3 scripts/docs_smoke.py

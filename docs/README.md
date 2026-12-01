@@ -1,6 +1,8 @@
 # RCC Documentation
 
-Welcome to the documentation for **`joshyorko/rcc`** (current release: **`v18.19.11`**).
+Documentation for **`joshyorko/rcc`**. Start with the [root README](../README.md)
+for installation and a minimal project, or check the
+[latest release](https://github.com/joshyorko/rcc/releases/latest).
 This index is organized by task and maturity so you can distinguish current
 released behavior from legacy compatibility interfaces and historical design
 notes.
@@ -13,8 +15,8 @@ See [docs/toc.md](toc.md).
 ## Start Here
 
 - **[Quickstart](quickstart.md)** — Verify your `v18.19.11` binary, run a credential-free Python task, and walk through a local Environment Artifact publish/acquire/exec cycle.
-- **[Capability & Documentation Inventory](capability-inventory.md)** — Source-backed truth table separating **Released (`v18.19.11`)**, **Experimental/Unmerged**, **Legacy Compatibility**, and **Proposed** work, plus verified security/platform/archive boundaries.
-- **[Changelog](changelog.md)** — Release history through `v18.19.11` (also readable via `rcc docs changelog`).
+- **[Capability & Documentation Inventory](capability-inventory.md)** — Source-backed truth table separating **Released (`v18.19.11` snapshot)**, **Experimental/Unmerged**, **Legacy Compatibility**, and **Proposed** work, plus verified security/platform/archive boundaries.
+- **[Changelog](changelog.md)** — Release history (also readable via `rcc docs changelog`).
 
 ## Build & Run Environments
 
@@ -28,7 +30,7 @@ See [docs/toc.md](toc.md).
 ## Distribute & Coordinate
 
 - **[Environment Artifact Providers & Endpoints](providers.md)** — Named provider profiles (`rcc provider`), loopback hosting (`rcc cache serve`), TLS/auth reverse-proxy topology, signed strict-remote setup, and `RCC_ENDPOINT_*` overrides.
-- **[Environment Artifact Compatibility](environment-artifact-compatibility.md)** — Supported four-platform matrix, Linux `3.15` kernel floor, fail-closed ABI/library checks, and `RCC_HOLOTREE_MODE=private`.
+- **[Environment Artifact Compatibility](environment-artifact-compatibility.md)** — Platform matrix, Linux `3.15` kernel floor, fail-closed ABI/library checks, and `RCC_HOLOTREE_MODE=private`.
 - **[Build Coordination & Prewarming](environment-build-coordination.md)** — `rcc env coordinate` claim/heartbeat/wait/release/prewarm JSON v1 contract and failure semantics.
 - **[v18 Compatibility Contract](v18-compatibility.md)** — How Environment Artifacts v1 coexist with local v12 Holotree and `rccremote`.
 
@@ -50,7 +52,7 @@ See [docs/toc.md](toc.md).
 ## Architecture, Internals & Releases
 
 - **[Holotree Deep Dive](holotree.md)** — Current v18 provider reference (top section) followed by the historical Holotree storage/relocation architecture essay and pre-v18.19 design notes.
-- **[Release Process](release-process.md)** — Exact-source preparation, four-platform native acceptance, protected `rcc-production` publication, and binary signing limits.
+- **[Release Process](release-process.md)** — Exact-source preparation, five-target native acceptance, protected `rcc-production` publication, and binary signing limits.
 - **[AI & CI Observability Runbook](ai-ops-runbook.md)** and **[Quality Metrics](metrics.md)** — Repository CI quality gates and coverage baselines (no user telemetry).
 
 ## Legacy Compatibility
@@ -61,7 +63,7 @@ See [docs/toc.md](toc.md).
 ## Historical & Proposals
 
 - **[History of RCC](history.md)** — Lineage from Robocorp's 2020 open-source release through the community fork.
-- **[Roadmap](roadmap.md)** — Historical `v18.12.0`-era decoupling roadmap and early proposals (preserved for context; see [capability-inventory.md](capability-inventory.md) for current `v18.19.11` state).
+- **[Roadmap](roadmap.md)** — Historical `v18.12.0`-era decoupling roadmap and early proposals (preserved for context; see [capability-inventory.md](capability-inventory.md) for the historical `v18.19.11` inventory).
 - **[Holotree Research Specs](holotree_specs/STARTING_POINT.md)** — Exploratory filesystem copy, reflink, and compression research notes (not shipped runtime behavior).
 
 ## Contribute & Verify
