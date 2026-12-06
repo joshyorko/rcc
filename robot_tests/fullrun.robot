@@ -22,11 +22,8 @@ Goal: No debug message when user case.
 
 Goal: Show rcc license information.
   Step        build/rcc man license --controller citests
-  Must Have   Apache License
-  Must Have   Version 2.0
-  Must Have   http://www.apache.org/licenses/LICENSE-2.0
-  Must Have   Copyright 2020 Robocorp Technologies, Inc.
-  Wont Have   EULA
+  ${license}=    Get File    ${CURDIR}/../LICENSE
+  Should Be Equal    ${robot_stdout.strip().splitlines()}    ${license.strip().splitlines()}
 
 Goal: Telemetry tracking disabled by default.
   Step        build/rcc configure identity --controller citests

@@ -15,7 +15,11 @@ import (
 
 func TestLiftedFileSurvivesCatalogRoundTrip(t *testing.T) {
 	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "member.txt"), []byte("hello"), 0o600); err != nil {
+	nested := filepath.Join(source, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "member.txt"), []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root, err := htfs.NewRoot(source)
@@ -36,7 +40,11 @@ func TestLiftedFileSurvivesCatalogRoundTrip(t *testing.T) {
 	if loaded.Info == nil || loaded.Path != source || loaded.Tree == nil {
 		t.Fatalf("loaded catalog root = %#v", loaded)
 	}
-	member := loaded.Tree.Files["member.txt"]
+	directory := loaded.Tree.Dirs["nested"]
+	if directory == nil {
+		t.Fatal("catalog omitted nested directory")
+	}
+	member := directory.Files["member.txt"]
 	if member == nil || member.Size != 5 {
 		t.Fatalf("loaded member = %#v, want a five-byte file", member)
 	}

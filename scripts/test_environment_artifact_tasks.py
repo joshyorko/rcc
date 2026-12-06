@@ -788,6 +788,11 @@ class ArtifactTaskTests(unittest.TestCase):
           tasks.releaseCandidate.body(mock.Mock())
         self.assertFalse(receipt.exists())
 
+    local = mock.Mock()
+    with mock.patch.object(tasks, "tooling"), mock.patch.dict(os.environ):
+      tasks.local.body(local, do_test=False)
+    local.run.assert_called_once_with(commands[1])
+
     self.assertEqual(commands, [
         tasks._invoke_command("assets"),
         "go build -ldflags -s -o build/ ./cmd/...",

@@ -240,6 +240,8 @@ class DeadcodeReviewTests(unittest.TestCase):
         self.assertIn("Implementation handoff: blocked", text)
         self.assertIn("WriteTarget.execute", text)
         self.assertIn("What requirement justifies parallel extraction", text)
+        for behavior in proposal["behavior_to_preserve"]:
+            self.assertIn(behavior, text)
 
     def test_repair_or_finish_without_requirement_is_invalid(self):
         proposal = review(decision="repair_or_finish", requirement="")
