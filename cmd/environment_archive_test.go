@@ -13,27 +13,6 @@ import (
 	"github.com/joshyorko/rcc/environmentlifecycle"
 )
 
-func TestEnvironmentArchiveCommandsExposeExplicitTrustTransport(t *testing.T) {
-	command := newEnvironmentCommand(environmentCommandDependencies{})
-	export, _, err := command.Find([]string{"export"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if export.Flags().Lookup("trust-carrier") == nil || export.Flags().Lookup("trust-carrier-type") == nil || export.Flags().Lookup("include-trust-attachments") == nil {
-		t.Fatal("environment export does not explicitly select and include detached trust attachments")
-	}
-	acquire, _, err := command.Find([]string{"acquire"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if acquire.Flags().Lookup("consume-archive-trust") == nil {
-		t.Fatal("environment acquire does not explicitly consume archive trust attachments")
-	}
-	if strings.Contains(acquire.Flag("trust-carrier").Usage, "archive") {
-		t.Fatal("external trust-carrier selection should remain independent from archive consumption")
-	}
-}
-
 func TestEnvironmentArchiveCommandsRequireExplicitCarrierMode(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	var exportOut bytes.Buffer

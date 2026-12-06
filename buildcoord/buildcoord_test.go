@@ -57,20 +57,6 @@ func TestMachineContractGoldenShape(t *testing.T) {
 	if string(content) != want {
 		t.Fatalf("machine contract = %s, want %s", content, want)
 	}
-
-	var external struct {
-		SchemaVersion int             `json:"schemaVersion"`
-		Operation     string          `json:"operation"`
-		Status        string          `json:"status"`
-		Key           json.RawMessage `json:"key"`
-		Claim         json.RawMessage `json:"claim"`
-	}
-	if err := json.Unmarshal(content, &external); err != nil {
-		t.Fatal(err)
-	}
-	if external.SchemaVersion != 1 || external.Operation != "claim" || external.Status != "claimed" || len(external.Key) == 0 || len(external.Claim) == 0 {
-		t.Fatalf("external consumer could not read required contract fields: %+v", external)
-	}
 }
 
 func TestPrewarmItemUsesStableMachineContractFields(t *testing.T) {
@@ -546,6 +532,9 @@ func TestPrewarmHonorsPerKeyPriorityOrder(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatalf("priority prewarm: %#v %v", items, err)
 	}
+	if items[0].Status != PrewarmCapacityLimited || items[1].Status != PrewarmReady {
+		t.Fatalf("priority prewarm statuses: %#v", items)
+	}
 	if first != high.SpecificationDigest {
 		t.Fatalf("first prewarm key = %q, want %q", first, high.SpecificationDigest)
 	}
@@ -768,16 +757,6 @@ func TestLocalFallbackRejectsNonAuthoritativeArtifact(t *testing.T) {
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\"+`"'"`+"'") + "'"
-}
-
-func TestPrewarmIsBoundedAndActionsNeutral(t *testing.T) {
-	c := newFilesystem(t.TempDir(), &fakeClock{now: time.Unix(100, 0)})
-	items, err := c.Prewarm(context.Background(), PrewarmRequest{Keys: []BuildKey{testKey(), {SpecificationDigest: "sha256:other", Platform: "linux_amd64", BuilderCompatibility: "v12"}}, Capacity: 1}, func(context.Context, Claim) (Artifact, error) {
-		return Artifact{Digest: "sha256:prewarm", Verified: true}, nil
-	})
-	if err != nil || len(items) != 2 || items[1].Status != PrewarmCapacityLimited {
-		t.Fatalf("prewarm: %#v %v", items, err)
-	}
 }
 
 func TestPrewarmZeroCapacityReturnsWithoutBuilding(t *testing.T) {

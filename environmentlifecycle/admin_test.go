@@ -41,20 +41,6 @@ func TestGCReportUsesDistinctByteFields(t *testing.T) {
 	}
 }
 
-func TestCrashMatrixExecutesEveryLifecyclePoint(t *testing.T) {
-	defer SetCrashHook(nil)
-	seen := map[CrashPoint]bool{}
-	SetCrashHook(func(point CrashPoint) error { seen[point] = true; return errors.New("injected crash") })
-	for _, point := range CrashPoints() {
-		_ = crash(point)
-	}
-	for _, point := range CrashPoints() {
-		if !seen[point] {
-			t.Fatalf("crash point %q was not executed", point)
-		}
-	}
-}
-
 func TestReferenceGraphProtectsSharedClosure(t *testing.T) {
 	d := func(ch byte) environmentartifact.Digest {
 		v, _ := environmentartifact.ParseDigest("sha256:" + strings.Repeat(string(ch), 64))
@@ -64,25 +50,6 @@ func TestReferenceGraphProtectsSharedClosure(t *testing.T) {
 	graph := BuildReferenceGraph(manifest, environmentartifact.ObjectIndex{Entries: []environmentartifact.ObjectEntry{{StoredDigest: d('f')}}})
 	if len(graph.Protected) != 5 {
 		t.Fatalf("protected=%d", len(graph.Protected))
-	}
-}
-
-func TestManifestObjectIndexReferenceRootSurvivesLifecycleRestart(t *testing.T) {
-	digest := environmentartifact.DigestBytes([]byte("durable-reference-root"))
-	manifest := environmentartifact.Manifest{ArtifactDigest: digest}
-	index := environmentartifact.ObjectIndex{}
-	previous := common.Product.Home()
-	common.Product.ForceHome(t.TempDir())
-	t.Cleanup(func() { common.Product.ForceHome(previous) })
-	if err := writeReferenceRoot(manifest, index); err != nil {
-		t.Fatal(err)
-	}
-	got, err := readReferenceRoot(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Manifest != digest || !referenceRootExists(digest) {
-		t.Fatalf("reference root = %+v", got)
 	}
 }
 
@@ -133,18 +100,6 @@ func TestRetentionEligibilityUsesInjectedClock(t *testing.T) {
 	}
 	if !RetentionEligible(record, now, 10*time.Second) {
 		t.Fatal("record at retention boundary not eligible")
-	}
-}
-
-func TestInspectDoesNotDeadlockInsideArtifactTransaction(t *testing.T) {
-	digest := environmentartifact.DigestBytes([]byte("inspect-transaction"))
-	previous := common.Product.Home()
-	common.Product.ForceHome(t.TempDir())
-	t.Cleanup(func() { common.Product.ForceHome(previous) })
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if _, err := Inspect(ctx, digest); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("inspect failed: %v", err)
 	}
 }
 

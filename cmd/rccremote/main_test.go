@@ -90,17 +90,6 @@ func TestRunVersionDoesNotStartServer(t *testing.T) {
 	}
 }
 
-func TestRunReturnsUsageErrorForInvalidOptions(t *testing.T) {
-	status := run([]string{"-invalid-option"}, commandDependencies{})
-
-	if status == nil || status.Code != 2 {
-		t.Fatalf("unexpected status: %#v", status)
-	}
-	if !strings.Contains(status.Message, "flag provided but not defined") {
-		t.Fatalf("invalid option missing from message: %q", status.Message)
-	}
-}
-
 func TestRunReturnsUsageErrorWithoutWritingDirectlyToStderr(t *testing.T) {
 	originalStderr := os.Stderr
 	reader, writer, err := os.Pipe()
@@ -115,6 +104,9 @@ func TestRunReturnsUsageErrorWithoutWritingDirectlyToStderr(t *testing.T) {
 	status := run([]string{"-invalid-option"}, commandDependencies{})
 	if status == nil || status.Code != 2 {
 		t.Fatalf("unexpected status: %#v", status)
+	}
+	if !strings.Contains(status.Message, "flag provided but not defined") {
+		t.Fatalf("invalid option missing from message: %q", status.Message)
 	}
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)

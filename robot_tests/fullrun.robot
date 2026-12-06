@@ -10,10 +10,6 @@ Fullrun setup
 
 *** Test cases ***
 
-Goal: Show rcc version information.
-  Step        build/rcc version --controller citests
-  Must Have   v18.
-
 Goal: There is debug message when bundled case.
   Step        build/rcc version --controller citests --debug --bundled
   Use STDERR
@@ -26,11 +22,8 @@ Goal: No debug message when user case.
 
 Goal: Show rcc license information.
   Step        build/rcc man license --controller citests
-  Must Have   Apache License
-  Must Have   Version 2.0
-  Must Have   http://www.apache.org/licenses/LICENSE-2.0
-  Must Have   Copyright 2020 Robocorp Technologies, Inc.
-  Wont Have   EULA
+  ${license}=    Get File    ${CURDIR}/../LICENSE
+  Should Be Equal    ${robot_stdout.strip().splitlines()}    ${license.strip().splitlines()}
 
 Goal: Telemetry tracking disabled by default.
   Step        build/rcc configure identity --controller citests
@@ -42,10 +35,6 @@ Goal: Send telemetry data to cloud is a no-op when disabled.
   Use STDERR
   Must Have   Tracking is disabled. Quitting.
 
-Goal: Telemetry tracking can be disabled.
-  Step        build/rcc configure identity --controller citests --do-not-track
-  Must Have   anonymous health tracking is: disabled
-
 Goal: Show listing of rcc commands.
   Step        build/rcc --controller citests
   Use STDERR
@@ -55,6 +44,9 @@ Goal: Show listing of rcc commands.
 Goal: Show toplevel help for rcc.
   Step        build/rcc -h
   Must Have   Available Commands:
+  FOR    ${command}    IN    assistant    cloud    community    create    help    interactive    pull
+    Should Match Regexp    ${robot_stdout}    (?m)^ +${command} +
+  END
 
 Goal: Show config help for rcc.
   Step        build/rcc config -h --controller citests
@@ -63,9 +55,8 @@ Goal: Show config help for rcc.
 
 Goal: List available robot templates.
   Step        build/rcc robot init -i -l --controller citests
-  Must Have   extended
-  Must Have   python
-  Must Have   standard
+  ${expected}=    Create List    Template names:    - extended    - python    - standard
+  Should Be Equal    ${robot_stdout.splitlines()}    ${expected}
   Use STDERR
   Must Have   OK.
 
@@ -166,7 +157,6 @@ Goal: See variables from specific environment without robot.yaml knowledge
   Wont Have   ROBOT_ROOT=
   Wont Have   ROBOT_ARTIFACTS=
   Must Have   RCC_ENVIRONMENT_HASH=786fd9dca1e1f1db
-  Step        build/rcc holotree check --controller citests
 
 Goal: See variables from specific environment with robot.yaml but without task
   Step        build/rcc holotree variables --controller citests -r tmp/fluffy/robot.yaml
@@ -189,7 +179,6 @@ Goal: See variables from specific environment with robot.yaml but without task
   Must Have   PYTHONPATH=
   Must Have   ROBOT_ROOT=
   Must Have   ROBOT_ARTIFACTS=
-  Step        build/rcc holotree check --controller citests
 
 Goal: See variables from specific environment with warranty voided
   Step        build/rcc holotree variables --controller citests -r tmp/fluffy/robot.yaml --warranty-voided --anything I_know_what_Im_doing

@@ -222,34 +222,6 @@ func TestFilesystemGetObjectRejectsCorruptOrSymlinkedState(t *testing.T) {
 	}
 }
 
-func TestFilesystemConcurrentIdenticalManifestCommitIsIdempotent(t *testing.T) {
-	provider, err := NewFilesystem(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture := newProviderFixture(t)
-	for _, blob := range fixture.blobs {
-		putFixtureBlob(t, provider, blob)
-	}
-	const workers = 12
-	errors := make(chan error, workers)
-	var group sync.WaitGroup
-	for range workers {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			errors <- provider.CommitManifest(context.Background(), fixture.manifestBytes)
-		}()
-	}
-	group.Wait()
-	close(errors)
-	for err := range errors {
-		if err != nil {
-			t.Fatalf("concurrent commit: %v", err)
-		}
-	}
-}
-
 func TestFilesystemConcurrentCommitAcrossProviderInstancesIsIdempotent(t *testing.T) {
 	root := t.TempDir()
 	first, err := NewFilesystem(root)

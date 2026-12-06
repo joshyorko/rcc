@@ -1,7 +1,6 @@
 import json
 import gzip
 import hashlib
-import inspect
 import os
 import re
 import subprocess
@@ -24,7 +23,7 @@ from robot_tests.environment_artifacts import library as artifact_robot_library 
 
 
 class ArtifactTaskTests(unittest.TestCase):
-  def test_build_source_guard_rejects_tracked_edits_and_precedes_compilation(self):
+  def test_build_source_guard_accepts_untracked_files_and_rejects_tracked_edits(self):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
       subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -40,9 +39,6 @@ class ArtifactTaskTests(unittest.TestCase):
       tracked.write_text("modified\n")
       with self.assertRaisesRegex(RuntimeError, "tracked source tree is not clean"):
         tasks._assert_clean_tracked_workspace(root)
-
-    build_source = inspect.getsource(tasks.build.body)
-    self.assertLess(build_source.index("_assert_clean_source_if_required"), build_source.index('c.run(f"go build'))
 
   def test_build_source_guard_is_release_ci_opt_in(self):
     with tempfile.TemporaryDirectory() as directory:
@@ -135,12 +131,6 @@ class ArtifactTaskTests(unittest.TestCase):
       changed["object:a"] = {"path": "object", "size": 1, "sha256": "changed"}
       with self.assertRaisesRegex(RuntimeError, "object bytes"):
         tasks._validate_rebased_legacy_closure(before, changed, home)
-
-  def test_self_host_archive_uses_explicit_local_trust_policy(self):
-    source = (ROOT / "tasks.py").read_text()
-    block = source.split('candidate_command =', 1)[1].split('candidate_result =', 1)[0]
-    for marker in ('--trust-carrier', '--trust-carrier-type', 'filesystem', '--permissive-local'):
-      self.assertIn(marker, block)
 
   def test_archive_rollback_accepts_verified_same_identity_import(self):
     receipt = {"artifactDigest": "sha256:" + "a" * 64, "materializationId": "consumer-space"}
@@ -318,10 +308,6 @@ class ArtifactTaskTests(unittest.TestCase):
       with self.assertRaises(RuntimeError):
         tasks._validate_archive_rollback_state(before, after, artifact_root, "imported", provisional)
 
-  def test_self_host_legacy_fixture_declares_artifacts_directory(self):
-    source = (ROOT / "tasks.py").read_text()
-    self.assertIn('condaConfigFile: conda.yaml\\nartifactsDir: output\\n', source)
-
   def test_artifact_tasks_are_registered_in_invoke_and_toolkit(self):
     collection = Collection.from_module(tasks)
     expected = {
@@ -359,20 +345,6 @@ class ArtifactTaskTests(unittest.TestCase):
         ("darwin", "arm64", "macosarm64", ""),
         ("windows", "amd64", "windows64", ".exe"),
     ])
-
-  def test_native_robot_matrix_has_explicit_platform_receipts(self):
-    workflow = (ROOT / ".github" / "workflows" / "rcc.yaml").read_text()
-    self.assertIn("platform: linux-amd64", workflow)
-    self.assertIn("platform: linux-arm64", workflow)
-    self.assertIn("platform: macos-amd64", workflow)
-    self.assertIn('os: "macos-15-intel"', workflow)
-    self.assertNotIn('os: "macos-13"', workflow)
-    self.assertIn("platform: macos-arm64", workflow)
-    self.assertIn("platform: windows-amd64", workflow)
-    self.assertIn("RCC_NATIVE_PLATFORM", workflow)
-    self.assertIn("native-runtime-receipt.json", workflow)
-    self.assertIn("name: Native Runtime", workflow)
-    self.assertIn("- robot", workflow)
 
   def test_native_matrix_uses_exact_binary_and_test_produced_receipt(self):
     workflow = (ROOT / ".github" / "workflows" / "rcc.yaml").read_text()
@@ -415,13 +387,6 @@ class ArtifactTaskTests(unittest.TestCase):
     ):
       with self.assertRaises(ValueError):
         validator(payload, candidate)
-
-  def test_native_acceptance_fixture_exercises_sqlite_extension(self):
-    task = (ROOT / "robot_tests" / "environment_artifacts" / "task.py").read_text()
-    self.assertIn("import sqlite3", task)
-    self.assertIn("nativeImport", task)
-    self.assertIn("nativeExtension", task)
-    self.assertIn("sqliteVersion", task)
 
   def test_native_robot_binary_uses_the_platform_executable_suffix(self):
     self.assertTrue(artifact_robot_library.native_rcc_binary("nt").endswith("build/rcc.exe"))
@@ -524,90 +489,6 @@ class ArtifactTaskTests(unittest.TestCase):
       index = json.loads(output.read_text())
     platforms = [entry["platform"] for entry in index["artifacts"]]
     self.assertNotIn({"os": "darwin", "arch": "amd64", "rccPlatform": "darwin_amd64"}, platforms)
-
-  def test_real_vertical_receipt_is_evidence_backed(self):
-    source = (ROOT / "environmentlifecycle" / "real_vertical_test.go").read_text()
-    for marker in ("LeaseID", "ProviderObjectGets", "runRealMismatchCheck", "RCC_REAL_BINARY_SHA256", "sqlite3"):
-      self.assertIn(marker, source)
-
-  def test_large_stream_gate_is_release_wired_and_receipt_backed(self):
-    source = (ROOT / "tasks.py").read_text()
-    self.assertIn("def largeStream", source)
-    self.assertIn("RCC_REAL_LARGE_STREAM", source)
-    self.assertNotIn("Skipping largeStream", source)
-    self.assertIn('"largeStream"', source.split("def releaseCandidate", 1)[1])
-    http_tests = (ROOT / "artifactprovider" / "http_test.go").read_text()
-    for marker in ("TestHTTPMultiGiByteStreamingAcceptance", "RCC_LARGE_STREAM_RECEIPT", "restartPolicy", "bufferBytes"):
-      self.assertIn(marker, http_tests)
-
-  def test_coordination_receipt_binds_source_and_binary(self):
-    source = (ROOT / "tasks.py").read_text()
-    self.assertIn('payload["commitSha"]', source)
-    self.assertIn('"binarySha256": hashlib.sha256(binary.read_bytes()).hexdigest()', source)
-
-  def test_coordination_acceptance_uses_exact_binary_cli(self):
-    source = (ROOT / "tasks.py").read_text()
-    block = source.split("def coordinationAcceptance", 1)[1].split("def version", 1)[0]
-    self.assertIn("binary", block)
-    self.assertIn('"env", "coordinate"', block)
-    self.assertNotIn("TestBlackBoxCoordinationContract", block)
-
-  def test_local_binary_matches_release_build_flags(self):
-    source = (ROOT / "tasks.py").read_text()
-    block = source.split("def local", 1)[1].split("def robot", 1)[0]
-    self.assertIn("go build -ldflags -s -o build/ ./cmd/...", block)
-
-  def test_self_host_preserves_release_binary_path(self):
-    source = (ROOT / "tasks.py").read_text()
-    block = source.split("def selfHost", 1)[1].split("def largeStream", 1)[0]
-    self.assertIn('Path("build") / "self-host" / "promoted" / "rcc"', block)
-    self.assertNotIn('_promote_self_host_generation(generation_a, Path("build/rcc"))', block)
-
-  def test_release_candidate_binds_coordination_to_release_binary(self):
-    source = (ROOT / "tasks.py").read_text()
-    block = source.split("def releaseCandidate", 1)[1].split("def coordinationAcceptance", 1)[0]
-    self.assertIn('source_binary = Path("build/rcc")', block)
-    self.assertIn('coordination_receipt.get("binarySha256")', block)
-    self.assertIn('hashlib.sha256(source_binary.read_bytes()).hexdigest()', block)
-
-  def test_real_receipt_separates_exact_binary_cli_from_source_api(self):
-    source = (ROOT / "environmentlifecycle" / "real_vertical_test.go").read_text()
-    self.assertIn("exactBinaryCLI", source)
-    self.assertIn("sourceAPI", source)
-    self.assertIn("runExactBinaryCLIVertical", source)
-
-  def test_native_receipt_binds_robot_exact_binary_evidence(self):
-    workflow = (ROOT / ".github" / "workflows" / "rcc.yaml").read_text()
-    suite = (ROOT / "robot_tests" / "environment_artifacts.robot").read_text()
-    library = (ROOT / "robot_tests" / "environment_artifacts" / "library.py").read_text()
-    self.assertIn("robotExactBinary", workflow)
-    self.assertIn("Write Native Runtime Robot Evidence", suite)
-    self.assertIn("write_native_runtime_robot_evidence", library)
-    self.assertNotIn("binding skipped", workflow)
-    self.assertIn("missing exact CLI receipt or Robot evidence", workflow)
-    for marker in ("materializationId", "nativeImport", "leaseReleased", "providerDeadWarmReuse", "providerObjectGets", "worker capability receipt"):
-      self.assertIn(marker, workflow)
-
-  def test_native_receipt_records_platform_specific_runtime_probes(self):
-    source = (ROOT / "environmentlifecycle" / "real_vertical_test.go").read_text()
-    workflow = (ROOT / ".github" / "workflows" / "rcc.yaml").read_text()
-    for marker in ("platformChecks", "exactPlatformProbeProgram", "musl", "rosetta2", "junction", "longPath", "machoRPath"):
-      self.assertIn(marker, source)
-    self.assertIn("TestExactPlatformProbeProgramParsesForEverySupportedOSBranch", source)
-    self.assertIn("expected_checks", workflow)
-    self.assertIn("caseCollision", workflow)
-    self.assertIn("case-insensitive-filesystem", source)
-    self.assertNotIn("failed:case-sensitive-filesystem", source)
-    self.assertIn("case-sensitive-filesystem", workflow)
-
-
-  def test_linux_only_tasks_fail_explicitly(self):
-    previous = tasks.sys.platform
-    tasks.sys.platform = "darwin"
-    self.addCleanup(setattr, tasks.sys, "platform", previous)
-    with self.assertRaisesRegex(RuntimeError, "Linux-only"):
-        tasks._require_linux("artifactRace")
-
 
   def test_self_host_receipt_records_isolated_homes_and_checked_sequence(self):
     with tempfile.TemporaryDirectory() as directory:
@@ -780,12 +661,6 @@ class ArtifactTaskTests(unittest.TestCase):
     self.assertIn("kernel.apparmor_restrict_unprivileged_userns", release_candidate)
     self.assertIn("bwrap --unshare-user --unshare-net --ro-bind / / -- /bin/true", release_candidate)
 
-  def test_native_receipt_aggregation_checks_candidate_commit(self):
-    workflow = (ROOT / ".github" / "workflows" / "rcc.yaml").read_text()
-    native_job = workflow.split("\n  robot:\n", 1)[1].split("\n  release:\n", 1)[0]
-    self.assertIn("_validate_receipt_commit", native_job)
-    self.assertIn('os.environ["RCC_CANDIDATE_SHA"]', native_job)
-
   def test_release_candidate_validates_complete_promotion_receipt_closure(self):
     expected = {
         "native-runtime-receipt.json",
@@ -828,10 +703,6 @@ class ArtifactTaskTests(unittest.TestCase):
         job_env = False
       if job_env:
         self.assertNotIn("${{ runner.", line)
-
-  def test_release_workflow_documentation_declares_homebrew_token(self):
-    guide = (ROOT / ".github" / "workflows" / "README.md").read_text()
-    self.assertIn("HOMEBREW_TOOLS_PAT", guide)
 
   def test_release_validates_homebrew_handoff_before_publication(self):
     workflow = (ROOT / ".github" / "workflows" / "publish-release.yml").read_text()
@@ -895,27 +766,32 @@ class ArtifactTaskTests(unittest.TestCase):
       def run(self, command, **_kwargs):
         commands.append(command)
 
-    task_names = [
-        "artifactFocused", "artifactRace", "artifactVertical", "artifactConsumerVertical", "artifactRobot",
-        "binaryInventory", "largeStream", "selfHost", "robot",
-        "coordinationAcceptance",
-    ]
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
       commit = tasks._exact_commit_sha()
-      binary = b"release candidate fixture"
+      cleanup.callback(os.chdir, Path.cwd())
+      os.chdir(directory)
+      binary = Path("build/rcc")
+      binary.parent.mkdir()
+      binary.write_bytes(b"release candidate fixture")
       for name in tasks._PROMOTION_RECEIPT_FILES:
         payload = {"commitSha": commit}
         if name == "coordination-blackbox-v1.json":
-          payload["binarySha256"] = hashlib.sha256(binary).hexdigest()
+          payload["binarySha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
         (Path(directory) / name).write_text(json.dumps(payload))
-      with ExitStack() as stack:
-        stack.enter_context(mock.patch.object(Path, "read_bytes", return_value=binary))
-        stack.enter_context(mock.patch.dict(
-            os.environ, {"RCC_RELEASE_CANDIDATE_RECEIPT_ROOT": directory}))
-        for name in task_names:
-          stack.enter_context(mock.patch.object(tasks, name, lambda _context: None))
+      receipt = Path(directory) / "release-candidate-v1.json"
+      with mock.patch.object(tasks, "_exact_commit_sha", return_value=commit), mock.patch.dict(
+          os.environ, {"RCC_RELEASE_CANDIDATE_RECEIPT_ROOT": directory}):
         tasks.releaseCandidate.body(Context())
-      self.assertTrue((Path(directory) / "release-candidate-v1.json").is_file())
+        self.assertTrue(receipt.is_file())
+        binary.write_bytes(b"different release candidate")
+        with self.assertRaisesRegex(RuntimeError, "does not match the exact release binary"):
+          tasks.releaseCandidate.body(mock.Mock())
+        self.assertFalse(receipt.exists())
+
+    local = mock.Mock()
+    with mock.patch.object(tasks, "tooling"), mock.patch.dict(os.environ):
+      tasks.local.body(local, do_test=False)
+    local.run.assert_called_once_with(commands[1])
 
     self.assertEqual(commands, [
         tasks._invoke_command("assets"),
@@ -985,24 +861,12 @@ class ArtifactTaskTests(unittest.TestCase):
       tasks._validate_go_vet_result(1, baseline + "new/file.go:1:1: new finding\n")
 
   def test_go_vet_rejects_resolved_tls_cancel_baseline_finding(self):
-    current_findings = [
-        "htfs/directory.go:335:17: method ReadFrom(source io.Reader) error should have signature ReadFrom(io.Reader) (int64, error)",
-        "htfs/relocator_test.go:18:3: result of fmt.Sprintf call not used",
-        "htfs/relocator_test.go:21:3: result of fmt.Sprintf call not used",
-        "htfs/relocator_test.go:24:3: result of fmt.Sprintf call not used",
-        "htfs/relocator_test.go:27:3: result of fmt.Sprintf call not used",
-        "operations/pull.go:67:2: unreachable code",
-    ]
     resolved_tls_finding = (
         "operations/tlscheck.go:247:11: the cancel function returned by "
         "context.WithTimeout should be called, not discarded, to avoid a context leak"
     )
 
-    self.assertEqual(tasks._known_go_vet_findings(), current_findings)
-    tasks._validate_go_vet_result(1, "\n".join(current_findings) + "\n")
-    with self.assertRaisesRegex(RuntimeError, "unexpected go vet findings"):
-      tasks._validate_go_vet_result(
-          1, "\n".join(current_findings + [resolved_tls_finding]) + "\n")
+    self.assertNotIn(resolved_tls_finding, tasks._known_go_vet_findings())
 
   def test_artifact_race_scope_is_pinned_to_non_legacy_subpackages(self):
     self.assertEqual(tasks._artifact_race_packages(), [

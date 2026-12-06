@@ -2,7 +2,6 @@ package operations_test
 
 import (
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 
@@ -38,17 +37,6 @@ func TestCanCalculateDigestHmacFromValues(t *testing.T) {
 
 	claims = operations.NewClaims("unknown", fmt.Sprintf(operations.WorkspaceApi, "2020"), 10)
 	must_be.Equal(operations.HmacSignature(claims, secret, nonce, bodyHash), "sTCPARcFoXTZm65kmLeWAgnhAIeYYhMQURhaqLf27vw=")
-}
-
-func TestBodyIsCorrectlyConverted(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	reader := strings.NewReader("{\n}")
-	wont_be.Nil(reader)
-	body, err := io.ReadAll(reader)
-	must_be.Nil(err)
-	wont_be.Nil(body)
-	must_be.Equal("{\n}", string(body))
 }
 
 func TestCanCreateBearerToken(t *testing.T) {
@@ -110,16 +98,6 @@ func TestCanCreateRunRobotClaims(t *testing.T) {
 	must_be.True(strings.Contains(sut.Url, "/workspaces/777/"))
 }
 
-func TestCanConvertEmptyClaimsToJson(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	setup := operations.NewClaims("Empty", "https://some.com", 0)
-	actual, err := setup.AsJson()
-	must_be.Nil(err)
-	wont_be.Nil(actual)
-	must_be.Equal("{}", actual)
-}
-
 func TestCanGetVerificationClaims(t *testing.T) {
 	must_be, wont_be := hamlet.Specifications(t)
 
@@ -148,6 +126,7 @@ func TestCanCreateViewWorkspacesClaims(t *testing.T) {
 }
 
 func TestCanCallAuthorizeCommand(t *testing.T) {
+	t.Setenv("ROBOCORP_HOME", t.TempDir())
 	must_be, wont_be := hamlet.Specifications(t)
 
 	operations.UpdateCredentials("authz", "https://end", "42", "answer")
@@ -160,6 +139,6 @@ func TestCanCallAuthorizeCommand(t *testing.T) {
 	must_be.Nil(err)
 	wont_be.Nil(token)
 	must_be.Equal(token["token"], "foo")
-	//must_be.Equal(token["expiresIn"], 1.0)
+	must_be.Equal(1.0, token["expiresIn"])
 	must_be.Equal(token["endpoint"], "https://this.is/mock")
 }

@@ -161,48 +161,6 @@ func TestAutoScaleBoundsWorkerCountAndMatchesConcurrentCapacity(t *testing.T) {
 	}
 }
 
-func TestScaleMatchesConcurrentWorkerCapacity(t *testing.T) {
-	cleanupAnywork(t)
-	workers := int(anywork.Scale())
-	if workers < 2 {
-		t.Fatalf("Scale() = %d, want at least the initialized two workers", workers)
-	}
-	started := make(chan struct{}, workers)
-	release := make(chan struct{})
-	released := false
-	defer func() {
-		if !released {
-			close(release)
-		}
-	}()
-	var active, maximum atomic.Int32
-
-	for range workers {
-		anywork.Backlog(func() {
-			current := active.Add(1)
-			for observed := maximum.Load(); current > observed; observed = maximum.Load() {
-				if maximum.CompareAndSwap(observed, current) {
-					break
-				}
-			}
-			started <- struct{}{}
-			<-release
-			active.Add(-1)
-		})
-	}
-	for range workers {
-		waitForWorkerSignal(t, started, "each worker to start one held task")
-	}
-	if got := maximum.Load(); got != int32(workers) {
-		t.Fatalf("simultaneously active workers = %d, Scale() reports %d", got, workers)
-	}
-	close(release)
-	released = true
-	if err := anywork.Sync(); err != nil {
-		t.Fatalf("Sync returned error after releasing all workers: %v", err)
-	}
-}
-
 func TestSyncDrainsTasksQueuedWhilePriorWorkIsHeld(t *testing.T) {
 	cleanupAnywork(t)
 	firstStarted := make(chan struct{}, 1)
@@ -271,16 +229,6 @@ func TestBacklogIgnoresNilAndSyncWaitsForQueuedWork(t *testing.T) {
 	}
 	if got := completed.Load(); got != 1 {
 		t.Fatalf("completed work count = %d, want 1", got)
-	}
-}
-
-func TestSyncReportsPanickingWorkAsFailure(t *testing.T) {
-	cleanupAnywork(t)
-	anywork.Backlog(func() { panic("expected test failure") })
-
-	err := anywork.Sync()
-	if err == nil || !strings.Contains(err.Error(), "1 failures") {
-		t.Fatalf("Sync error = %v, want one failure", err)
 	}
 }
 

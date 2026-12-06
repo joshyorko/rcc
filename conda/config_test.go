@@ -2,6 +2,7 @@ package conda_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/joshyorko/rcc/conda"
@@ -13,28 +14,16 @@ func TestReadingMissingFileProducesError(t *testing.T) {
 	text, err := conda.ReadConfig("some.yaml")
 	wont_be.Nil(err)
 	must_be.Text("", text)
-	must_be.True(true)
-	cwd, err := os.Getwd()
-	wont_be.Nil(cwd)
-	must_be.Nil(err)
 }
 
 func TestReadingCorrectFileProducesText(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-	text, err := conda.ReadConfig("testdata/conda.yaml")
-	must_be.Nil(err)
-	wont_be.Text("", text)
-	must_be.Equal(169, len(text))
-}
-
-func TestUnifyLineWorksCorrectly(t *testing.T) {
-	must_be, _ := hamlet.Specifications(t)
-
-	must_be.Text("foo", conda.UnifyLine("foo"))
-	must_be.Text("foo", conda.UnifyLine(" foo"))
-	must_be.Text("foo", conda.UnifyLine(" foo "))
-	must_be.Text("foo", conda.UnifyLine(" foo \t"))
-	must_be.Text("foo", conda.UnifyLine(" \tfoo \r\n \r\n"))
+	must, _ := hamlet.Specifications(t)
+	path := filepath.Join(t.TempDir(), "conda.yaml")
+	const contents = "channels:\r\n  - conda-forge\r\n"
+	must.Nil(os.WriteFile(path, []byte(contents), 0o600))
+	actual, err := conda.ReadConfig(path)
+	must.Nil(err)
+	must.Text(contents, actual)
 }
 
 func TestSplitsLinesCorrectly(t *testing.T) {
@@ -52,5 +41,5 @@ func TestGetsLinesAsUnifiedCorrectly(t *testing.T) {
 
 	must_be.Equal(0, len(conda.AsUnifiedLines("")))
 	must_be.Equal([]string{"a"}, conda.AsUnifiedLines("a\r\n\r\n"))
-	must_be.Equal([]string{"a", "b"}, conda.AsUnifiedLines(" \r\n\tb \r\na\r\n\ta\t\r\n"))
+	must_be.Equal([]string{"a", "b"}, conda.AsUnifiedLines(" \r\n\tb \na\r\n\ta\t\r\n"))
 }

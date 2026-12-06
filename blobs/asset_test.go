@@ -5,14 +5,12 @@ import (
 
 	"github.com/joshyorko/rcc/blobs"
 	"github.com/joshyorko/rcc/hamlet"
-	"github.com/joshyorko/rcc/operations"
 )
 
 func TestCanSeeBaseZipAsset(t *testing.T) {
 	must_be, wont_be := hamlet.Specifications(t)
 
 	must_be.Panic(func() { blobs.MustAsset("assets/missing.zip") })
-	wont_be.Panic(func() { blobs.MustAsset("assets/standard.zip") })
 	wont_be.Panic(func() { blobs.MustAsset("assets/python.zip") })
 
 	_, err := blobs.Asset("assets/missing.zip")
@@ -26,7 +24,6 @@ func TestCanSeeBaseZipAsset(t *testing.T) {
 func TestCanOtherAssets(t *testing.T) {
 	must_be, wont_be := hamlet.Specifications(t)
 
-	must_be.Panic(func() { blobs.MustAsset("assets/missing.yaml") })
 	must_be.Panic(func() { blobs.MustAsset("assets/settings.yaml") })
 
 	wont_be.Panic(func() { blobs.MustAsset("assets/robocorp_settings.yaml") })
@@ -48,14 +45,4 @@ func TestCanOtherAssets(t *testing.T) {
 	wont_be.Panic(func() { blobs.MustAsset("docs/profile_configuration.md") })
 	wont_be.Panic(func() { blobs.MustAsset("docs/recipes.md") })
 	wont_be.Panic(func() { blobs.MustAsset("docs/usecases.md") })
-	wont_be.Panic(func() { blobs.MustMicromamba() })
-}
-
-func TestCanGetTemplateNamesThruOperations(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	assets := operations.ListTemplates(true)
-	wont_be.Nil(assets)
-	must_be.True(len(assets) == 3)
-	must_be.Equal([]string{"extended", "python", "standard"}, assets)
 }

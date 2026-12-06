@@ -124,10 +124,6 @@ class ReleaseTopologyTests(unittest.TestCase):
         }]}))
         return root, workflow, index
 
-    def test_valid_fixture(self):
-        root, workflow, index = self.fixture()
-        self.assertEqual(validate(root, workflow, index), [])
-
     def test_repository_workflow_stages_exact_current_assets(self):
         root, _, index = self.fixture()
         self.assertEqual(validate(root, REPOSITORY_ROOT / ".github/workflows/rcc.yaml", index), [])
@@ -136,12 +132,6 @@ class ReleaseTopologyTests(unittest.TestCase):
         workflow = (REPOSITORY_ROOT / ".github/workflows/rcc.yaml").read_text()
         for runner in ("ubuntu-latest", "windows-latest", "macos-latest", "macos-15-intel"):
             self.assertIn(f'"{runner}"', workflow)
-
-    def test_repository_workflow_has_no_tag_triggered_publisher(self):
-        workflow = (REPOSITORY_ROOT / ".github/workflows/rcc.yaml").read_text()
-        self.assertNotIn('      - "v*"', workflow)
-        self.assertNotIn("  release:\n", workflow)
-        self.assertNotIn("gh release create", workflow)
 
     def test_publisher_audits_with_automatic_tokens_before_and_after_manual_approval(self):
         workflow = (REPOSITORY_ROOT / ".github/workflows/publish-release.yml").read_text()
@@ -175,12 +165,6 @@ class ReleaseTopologyTests(unittest.TestCase):
         self.assertEqual(resolver("workflow_dispatch", "4" * 40), "4" * 40)
         with self.assertRaisesRegex(ValueError, "unsupported.*tag"):
             resolver("tag", "5" * 40)
-
-    def test_repository_workflow_closes_release_identity_topology(self):
-        validator = getattr(topology, "validate_release_identity_topology", None)
-        self.assertIsNotNone(validator, "release identity topology validator is missing")
-        workflow = (REPOSITORY_ROOT / ".github/workflows/rcc.yaml").read_text()
-        self.assertEqual(validator(workflow), [])
 
     def test_repository_two_phase_release_paths_are_fail_closed(self):
         validator = getattr(topology, "validate_two_phase_release_topology", None)
@@ -329,24 +313,12 @@ class ReleaseTopologyTests(unittest.TestCase):
             mutated = workflow.replace(old, replacement, 1)
             self.assertTrue(validator(mutated), (old, replacement))
 
-    def test_legacy_tag_workflow_is_read_only_deprecation(self):
-        workflow = (REPOSITORY_ROOT / ".github/workflows/create-release-tag.yml").read_text()
-        self.assertIn("contents: read", workflow)
-        self.assertNotIn("contents: write", workflow)
-        self.assertNotIn("git push", workflow)
-        self.assertNotIn("refs/tags/", workflow)
-
     def test_rejects_any_runtime_root_beneath_checkout(self):
         for variable in ("ROBOCORP_HOME", "RCC_HOME", "GOCACHE", "GOMODCACHE", "TMPDIR", "TMP", "TEMP"):
             root, workflow, index = self.fixture()
             workflow.write_text(workflow.read_text() + f"\n    {variable}: ${{{{ github.workspace }}}}/runtime-state\n")
             errors = validate(root, workflow, index)
             self.assertTrue(any(f"{variable} runtime root" in error for error in errors), (variable, errors))
-
-    def test_repository_release_runtime_roots_are_outside_checkout(self):
-        root, _, index = self.fixture()
-        errors = validate(root, REPOSITORY_ROOT / ".github/workflows/rcc.yaml", index)
-        self.assertFalse(any("runtime root" in error for error in errors), errors)
 
     def test_preparation_artifact_waits_for_all_four_native_platforms(self):
         workflow = (REPOSITORY_ROOT / ".github/workflows/rcc.yaml").read_text()

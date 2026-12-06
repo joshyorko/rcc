@@ -2,9 +2,6 @@ package hamlet_test
 
 import (
 	"fmt"
-	"os"
-	"path"
-	"strings"
 	"testing"
 
 	"github.com/joshyorko/rcc/hamlet"
@@ -45,17 +42,6 @@ func TestCanUseTheTestingFramework(t *testing.T) {
 	to_be.Type("*testing.T", t)
 	to_be.All(positive_uints)
 	not_to_be.All(positive_ints)
-}
-
-func TestCanGetWorkingFolder(t *testing.T) {
-	be, not := hamlet.Specifications(t)
-
-	dir, err := os.Getwd()
-	be.Nil(err)
-	not.Nil(dir)
-	prefix, _ := path.Split(dir)
-	not.Equal(prefix, dir)
-	be.True(strings.HasPrefix(dir, prefix))
 }
 
 func TestMustFailsOnCorrectCases(t *testing.T) {

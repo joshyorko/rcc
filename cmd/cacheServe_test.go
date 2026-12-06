@@ -76,27 +76,6 @@ func TestCacheServeZeroConfigCreatesFreshHomeAndPrintsHumanStartup(t *testing.T)
 	}
 }
 
-func TestCacheServeJSONReceiptShapeRemainsStable(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	reader, writer := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		done <- serveArtifactCacheConfiguredOutput(ctx, filepath.Join(t.TempDir(), "provider"), "127.0.0.1:0", writer, "journal", artifactprovider.Limits{}, true)
-		_ = writer.Close()
-	}()
-	var receipt map[string]json.RawMessage
-	if err := json.NewDecoder(reader).Decode(&receipt); err != nil {
-		t.Fatal(err)
-	}
-	if len(receipt) != 3 || receipt["url"] == nil || receipt["root"] == nil || receipt["listen"] == nil {
-		t.Fatalf("JSON startup receipt keys = %v", receipt)
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestCacheServeCommandPassesProviderLimits(t *testing.T) {
 	var got artifactprovider.Limits
 	var gotRoot, gotListen, gotBackend string
@@ -119,24 +98,6 @@ func TestCacheServeCommandPassesProviderLimits(t *testing.T) {
 	}
 }
 
-func TestCacheServeCommandSelectsJournalBackend(t *testing.T) {
-	var gotBackend string
-	var gotJSON bool
-	command := newCacheCommand(cacheCommandDependencies{
-		serveConfiguredWithOutput: func(_ context.Context, _, _ string, _ io.Writer, backend string, _ artifactprovider.Limits, jsonOutput bool) error {
-			gotBackend = backend
-			gotJSON = jsonOutput
-			return nil
-		},
-	})
-	if err := runCobraCommand(command, []string{"serve", "--root", "provider", "--backend", "journal", "--json"}); err != nil {
-		t.Fatal(err)
-	}
-	if gotBackend != "journal" || !gotJSON {
-		t.Fatalf("provider backend/json = %q/%t", gotBackend, gotJSON)
-	}
-}
-
 func TestCacheServeRejectsNonLoopbackListen(t *testing.T) {
 	if err := serveArtifactCache(context.Background(), t.TempDir(), "0.0.0.0:0", io.Discard); err == nil {
 		t.Fatal("cache provider accepted non-loopback listen address")
@@ -153,17 +114,20 @@ func TestCacheServePublishesJSONAndShutsDownWithContext(t *testing.T) {
 		_ = writer.Close()
 	}()
 
-	var started cacheServeResult
+	var started map[string]string
 	if err := json.NewDecoder(reader).Decode(&started); err != nil {
 		t.Fatal(err)
 	}
-	response, err := http.Get(started.URL + "/v1/capabilities")
+	if len(started) != 3 || started["root"] != root || started["listen"] == "" || started["url"] != "http://"+started["listen"] {
+		t.Fatalf("cache startup receipt = %v", started)
+	}
+	response, err := http.Get(started["url"] + "/v1/capabilities")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || started.Root != root {
-		t.Fatalf("started cache provider = %+v, status=%d", started, response.StatusCode)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("provider capabilities status = %d", response.StatusCode)
 	}
 	cancel()
 	select {

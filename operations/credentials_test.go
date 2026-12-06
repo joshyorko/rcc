@@ -1,8 +1,10 @@
 package operations_test
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"path/filepath"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +12,6 @@ import (
 	"github.com/joshyorko/rcc/hamlet"
 	"github.com/joshyorko/rcc/operations"
 	"github.com/joshyorko/rcc/settings"
-	"github.com/joshyorko/rcc/xviper"
 )
 
 func TestCanGetEphemeralDefaultEndpointAccountByName(t *testing.T) {
@@ -39,35 +40,33 @@ func TestCanGetEphemeralCustomEndpointAccountByName(t *testing.T) {
 	wont_be.True(sut.Default)
 }
 
-func TestCanCallPublicFunctions(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	must_be.Equal("", xviper.ConfigFileUsed())
-	wont_be.Panic(func() {
-		xviper.SetConfigFile(filepath.Join(os.TempDir(), "rcctest.yaml"))
-	})
-	operations.DefaultAccountName()
-	operations.UpdateCredentials("silly", "https://end", "42", "long_answer")
-}
-
-func TestCanGetAccountByName(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	must_be.True(strings.HasSuffix(xviper.ConfigFileUsed(), "rcctest.yaml"))
-	sut := operations.AccountByName("silly")
-	wont_be.Nil(sut)
-	must_be.Equal("42.long_a", sut.CacheKey())
-}
-
 func TestCanCreateAndDeleteAccount(t *testing.T) {
+	// RCC reads its proxy settings during package initialization.
+	if os.Getenv("RCC_TEST_ACCOUNT_CHILD") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCanCreateAndDeleteAccount$")
+		cmd.Env = append(os.Environ(), "ROBOCORP_HOME="+t.TempDir(), "RCC_TEST_ACCOUNT_CHILD=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated account deletion: %v\n%s", err, output)
+		}
+		return
+	}
 	must_be, wont_be := hamlet.Specifications(t)
 
-	operations.UpdateCredentials("dele", "https://end", "42", "long_answer")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/token-vendor-v1/credential" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		http.Error(w, "remote deletion denied", http.StatusForbidden)
+	}))
+	defer server.Close()
+	operations.UpdateCredentials("dele", server.URL, "42", "long_answer")
 	sut := operations.AccountByName("dele")
 	wont_be.Nil(sut)
-	must_be.True(strings.HasSuffix(xviper.ConfigFileUsed(), "rcctest.yaml"))
 	must_be.Equal("42.long_a", sut.CacheKey())
-	sut.Delete(50 * time.Millisecond)
+	err := sut.Delete(5 * time.Second)
+	if err == nil || !strings.Contains(err.Error(), "remote deletion denied") {
+		t.Fatalf("remote deletion returned %v", err)
+	}
 	sut = operations.AccountByName("dele")
 	must_be.Nil(sut)
 }

@@ -5,14 +5,15 @@ import (
 	"time"
 
 	"github.com/joshyorko/rcc/common"
-	"github.com/joshyorko/rcc/hamlet"
 )
 
-func TestCanUseStopwatch(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	sut := common.Stopwatch("hello")
-	wont_be.Nil(sut)
-	limit := common.Duration(10 * time.Millisecond)
-	must_be.True(sut.Report() < limit)
+func TestStopwatchReportsTimeSinceCreation(t *testing.T) {
+	beforeStart := time.Now()
+	watch := common.Stopwatch("test")
+	afterStart := time.Now()
+	beforeReport := time.Now()
+	elapsed := time.Duration(watch.Report())
+	if min, max := beforeReport.Sub(afterStart), time.Since(beforeStart); elapsed < min || elapsed > max {
+		t.Fatalf("reported %s, want between %s and %s", elapsed, min, max)
+	}
 }

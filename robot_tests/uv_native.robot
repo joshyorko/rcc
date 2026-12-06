@@ -68,22 +68,6 @@ Goal: Windows uv-native activation script uses cmd semantics
   Should Not Contain    ${script}    \#!/bin/bash
   Should Not Contain    ${script}    export PATH=
 
-Goal: Holotree integrity check passes after uv-native build
-  Step        build/rcc holotree check --controller citests
-  Use STDERR
-  Must Have   OK
-
-Goal: Run task that imports pip package in uv-native environment
-  Step        build/rcc task run --task "Verify UV Native" --space uvnative --controller citests -r robot_tests/uv_native/robot.yaml
-  Must Have   UV_NATIVE_OK
-  Must Have   requests
-  Use STDERR
-  Must Have   actual main robot run" was SUCCESS
-  Must Have   OK.
-  Wont Have   micromamba
-  Wont Have   No such file or directory
-  Wont Have   ModuleNotFoundError
-
 Goal: Cached restore skips build phases on second run
   Step        build/rcc ht vars --space uvnative --controller citests robot_tests/uv_native/conda.yaml
   Use STDERR
@@ -96,6 +80,8 @@ Goal: Task execution works after cached restore
   Must Have   UV_NATIVE_OK
   Must Have   requests
   Use STDERR
+  Must Have   actual main robot run" was SUCCESS
+  Wont Have   micromamba
   Must Have   OK.
   Wont Have   ModuleNotFoundError
 

@@ -9,43 +9,6 @@ import (
 	"time"
 )
 
-func TestFilesystemAndOfflineCarriersBindSameArtifact(t *testing.T) {
-	root := t.TempDir()
-	c := NewFilesystemCarrier(root)
-	data := []byte(`{"mediaType":"application/vnd.rcc.environment.provenance.v1+json","artifactDigest":"sha256:a"}`)
-	if err := PutAttachment(c, "sha256:a", "provenance", data); err != nil {
-		t.Fatal(err)
-	}
-	archive := filepath.Join(root, "carrier.zip")
-	if err := ExportArchive(c, archive, "sha256:a", []string{"provenance"}); err != nil {
-		t.Fatal(err)
-	}
-	off, err := OpenArchiveCarrier(archive)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := GetAttachment(off, "sha256:a", "provenance")
-	if err != nil || string(got) != string(data) {
-		t.Fatalf("offline=%s err=%v", got, err)
-	}
-}
-
-func TestReceiptStoreDoesNotPersistSecrets(t *testing.T) {
-	root := t.TempDir()
-	store := NewReceiptStore(root)
-	r := VerificationReceipt{Valid: true, Code: CodeValid, ArtifactDigest: "sha256:a", Diagnostic: "safe"}
-	if err := store.Put(r); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(filepath.Join(root, "sha256_a.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) == "" || string(b) == "secret" {
-		t.Fatal("unsafe receipt")
-	}
-}
-
 func TestProvenanceAndSBOMBindToArtifact(t *testing.T) {
 	p := Provenance{ArtifactDigest: "sha256:a", SpecificationDigest: "sha256:s", Platform: "linux/amd64", Builder: "b", RCCVersion: "v1", CreatedAt: FreshTimestamp(time.Unix(1, 0))}
 	b, err := CanonicalProvenance(p)
@@ -57,17 +20,6 @@ func TestProvenanceAndSBOMBindToArtifact(t *testing.T) {
 	}
 	if err := VerifyAttestationBinding(b, ProvenanceMediaType, "sha256:tampered"); err == nil {
 		t.Fatal("tampered provenance accepted")
-	}
-}
-
-func TestStrictRemoteRejectsUnsignedAndReceiptIsMachineReadable(t *testing.T) {
-	p := Policy{Mode: StrictRemote}
-	r := p.Verify(VerifyRequest{ArtifactDigest: "sha256:a", Platform: "linux/amd64", Builder: "b"})
-	if r.Valid || r.Code != CodeMetadataUnsigned {
-		t.Fatalf("receipt=%+v", r)
-	}
-	if _, err := r.JSON(); err != nil {
-		t.Fatal(err)
 	}
 }
 

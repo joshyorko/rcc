@@ -11,21 +11,20 @@ import (
 )
 
 func TestCanUseCarrier(t *testing.T) {
-	must, wont := hamlet.Specifications(t)
+	must, _ := hamlet.Specifications(t)
 
-	tempFile := filepath.Join(os.TempDir(), "carrier")
-	if pathlib.Exists(tempFile) {
-		os.Remove(tempFile)
-	}
-
-	wont.True(pathlib.Exists(tempFile))
+	tempFile := filepath.Join(t.TempDir(), "carrier")
+	self, err := os.Executable()
+	must.Nil(err)
+	selfSize, ok := pathlib.Size(self)
+	must.True(ok)
+	must.Nil(os.WriteFile(tempFile, nil, 0o600))
+	must.Nil(os.Truncate(tempFile, selfSize+1))
 	must.Nil(operations.SelfCopy(tempFile))
-	must.True(pathlib.Exists(tempFile))
-	must.Nil(operations.SelfCopy(tempFile))
-	must.True(pathlib.Exists(tempFile))
 
 	original, ok := pathlib.Size(tempFile)
 	must.True(ok)
+	must.Equal(selfSize, original)
 
 	must.Nil(operations.SelfAppend(tempFile, "testdata/payload.txt"))
 
@@ -34,7 +33,7 @@ func TestCanUseCarrier(t *testing.T) {
 
 	must.Equal(original+24, final)
 
-	ok, err := operations.HasPayload(tempFile)
+	ok, err = operations.HasPayload(tempFile)
 	must.Nil(err)
 	must.True(ok)
 }

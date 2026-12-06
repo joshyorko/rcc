@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -134,25 +135,9 @@ func TestWriteArchiveAcceptsJATClassImmutableObjectWithinTotalBudget(t *testing.
 }
 
 func TestArchiveEntriesRejectsMemberCountBomb(t *testing.T) {
-	archive := new(bytes.Buffer)
-	zw := zip.NewWriter(archive)
-	for i := 0; i < maxArchiveMembers+1; i++ {
-		w, err := zw.Create(ArchiveRoot + "/objects/" + strings.Repeat("a", 63) + string(rune('a'+i%26)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte("x")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	zr, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ArchiveEntries(zr); err == nil || !strings.Contains(err.Error(), "too many members") {
+	header := &zip.File{FileHeader: zip.FileHeader{Name: ArchiveManifest}}
+	archive := &zip.Reader{File: slices.Repeat([]*zip.File{header}, maxArchiveMembers+1)}
+	if _, err := ArchiveEntries(archive); err == nil || !strings.Contains(err.Error(), "too many members") {
 		t.Fatalf("expected member-count rejection, got %v", err)
 	}
 }
@@ -165,24 +150,9 @@ func TestArchiveBudgetAcceptsRepresentativeActionsClosure(t *testing.T) {
 }
 
 func TestArchiveEntriesRejectsCompressionBomb(t *testing.T) {
-	archive := new(bytes.Buffer)
-	zw := zip.NewWriter(archive)
-	name := ArchiveObjectDirectory + strings.Repeat("b", 64)
-	w, err := zw.Create(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write(bytes.Repeat([]byte{'x'}, 16<<20)); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	zr, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ArchiveEntries(zr); err == nil || !strings.Contains(err.Error(), "compression ratio") {
+	header := zip.FileHeader{Name: ArchiveManifest, CompressedSize64: 16 << 10, UncompressedSize64: 16 << 20}
+	archive := &zip.Reader{File: []*zip.File{{FileHeader: header}}}
+	if _, err := ArchiveEntries(archive); err == nil || !strings.Contains(err.Error(), "compression ratio") {
 		t.Fatalf("expected compression-ratio rejection, got %v", err)
 	}
 }
@@ -203,7 +173,7 @@ func TestValidateArchiveVerifiesCompleteManifestClosure(t *testing.T) {
 	input.LegacyBlueprint.Descriptor = Descriptor{MediaType: LegacyBlueprintMediaType, Digest: DigestBytes(blueprint), Size: int64(len(blueprint))}
 	input.Catalogs[0].Descriptor = Descriptor{MediaType: CatalogV12MediaType, Digest: DigestBytes(catalog), Size: int64(len(catalog))}
 	entry := ObjectEntry{LegacyObjectID: strings.Repeat("1", 64), StoredDigest: DigestBytes(object), StoredSize: int64(len(object)), LogicalSize: 1, Encoding: "gzip", LegacyLogicalDigestAlgorithm: "sha256"}
-	index, indexBytes, err := NewObjectIndex([]ObjectEntry{entry})
+	_, indexBytes, err := NewObjectIndex([]ObjectEntry{entry})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +192,7 @@ func TestValidateArchiveVerifiesCompleteManifestClosure(t *testing.T) {
 	if _, err := ValidateArchive(entries); err != nil {
 		t.Fatalf("valid archive rejected: %v", err)
 	}
-	platformIndex, platformIndexBytes, err := NewPlatformIndex(manifest.Specification.Digest, []PlatformArtifact{{Platform: manifest.Platform, Artifact: manifest.ArtifactDigest}})
+	_, platformIndexBytes, err := NewPlatformIndex(manifest.Specification.Digest, []PlatformArtifact{{Platform: manifest.Platform, Artifact: manifest.ArtifactDigest}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,10 +208,9 @@ func TestValidateArchiveVerifiesCompleteManifestClosure(t *testing.T) {
 	if _, err := ValidateArchive(entries); err == nil || !strings.Contains(err.Error(), "selected artifact") {
 		t.Fatalf("wrong platform artifact was accepted: %v", err)
 	}
-	_ = platformIndex
+	entries[ArchivePlatformIndex] = platformIndexBytes
 	entries[ArchiveObjectDirectory+entry.StoredDigest.Hex()] = []byte("tampered")
 	if _, err := ValidateArchive(entries); err == nil {
 		t.Fatal("tampered object accepted")
 	}
-	_ = index
 }
