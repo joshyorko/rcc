@@ -8,8 +8,7 @@ import (
 )
 
 func TestCreateCommunityLocation(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-	wont_be.Nil(must_be)
+	must_be, _ := hamlet.Specifications(t)
 
 	must_be.Equal("http://path.to/my-robot.zip", operations.CommunityLocation("http://path.to/my-robot.zip", ""))
 	must_be.Equal("https://path.to/safe-robot.zip", operations.CommunityLocation("https://path.to/safe-robot.zip", "ignored"))

@@ -13,38 +13,33 @@ import (
 	"github.com/joshyorko/rcc/htfs"
 )
 
-func TestHTFSspecification(t *testing.T) {
-	must, wont := hamlet.Specifications(t)
-
-	filename := filepath.Join(os.TempDir(), "htfs_test.json")
-
-	fs, err := htfs.NewRoot("..")
-	must.Nil(err)
-	wont.Nil(fs)
-	wont.Nil(fs.Tree)
-
-	must.Nil(fs.Lift())
-
-	content, err := fs.AsJson()
-	must.Nil(err)
-	must.True(len(content) > 50000)
-
-	must.Nil(fs.SaveAs(filename))
-
-	reloaded, err := htfs.NewRoot(".")
-	must.Nil(err)
-	wont.Nil(reloaded)
-	before, err := reloaded.AsJson()
-	must.Nil(err)
-	// Ensure the pre-load JSON is significantly smaller than the lifted content.
-	// Fixed thresholds are brittle due to varying absolute path lengths, so compare relative to content size.
-	must.True(len(before) < len(content)/100)
-	wont.Equal(fs.Path, reloaded.Path)
-	must.Nil(reloaded.LoadFrom(filename))
-	after, err := reloaded.AsJson()
-	must.Nil(err)
-	must.Equal(len(after), len(content))
-	must.Equal(fs.Path, reloaded.Path)
+func TestLiftedFileSurvivesCatalogRoundTrip(t *testing.T) {
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "member.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := htfs.NewRoot(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Lift(); err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(t.TempDir(), "catalog.gz")
+	if err := root.SaveAs(filename); err != nil {
+		t.Fatal(err)
+	}
+	var loaded htfs.Root
+	if err := loaded.LoadFrom(filename); err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Info == nil || loaded.Path != source || loaded.Tree == nil {
+		t.Fatalf("loaded catalog root = %#v", loaded)
+	}
+	member := loaded.Tree.Files["member.txt"]
+	if member == nil || member.Size != 5 {
+		t.Fatalf("loaded member = %#v, want a five-byte file", member)
+	}
 }
 
 // This test case depends on runtime.GOARCH being "amd64" - this is enforced

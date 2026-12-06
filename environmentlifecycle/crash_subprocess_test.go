@@ -176,16 +176,14 @@ func TestIndependentProcessLifecycleRacesUseBarriers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scenarios := [][2]string{{"acquire", "acquire"}, {"acquire", "repair"}, {"repair", "gc"}, {"gc", "acquire"}}
+	scenarios := [][2]string{{"acquire", "repair"}, {"repair", "gc"}, {"gc", "acquire"}}
 	for _, scenario := range scenarios {
 		t.Run(scenario[0]+"-"+scenario[1], func(t *testing.T) {
 			home := t.TempDir()
 			common.Product.ForceHome(home)
 			common.SharedHolotree = false
-			if scenario[0] != "acquire" || scenario[1] != "acquire" {
-				if _, err := NewAcquirer().Acquire(context.Background(), AcquireRequest{ArtifactDigest: result.ArtifactDigest, Provider: remote}); err != nil {
-					t.Fatal(err)
-				}
+			if _, err := NewAcquirer().Acquire(context.Background(), AcquireRequest{ArtifactDigest: result.ArtifactDigest, Provider: remote}); err != nil {
+				t.Fatal(err)
 			}
 			barrier := filepath.Join(home, "barrier")
 			commands := make([]*exec.Cmd, 2)

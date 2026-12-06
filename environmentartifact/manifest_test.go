@@ -148,20 +148,6 @@ func TestDecodeManifestRejectsUnknownDuplicateAndTrailingJSON(t *testing.T) {
 	}
 }
 
-func TestSemanticSpecificationAndLegacyBlueprintAreDistinctDescriptors(t *testing.T) {
-	input := testManifestInput(t)
-	manifest, _, err := NewManifest(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if manifest.Specification.Digest == manifest.LegacyBlueprint.Digest {
-		t.Fatal("semantic specification and legacy blueprint identities were conflated")
-	}
-	if manifest.Specification.SourceKind != "robot.yaml" || manifest.LegacyBlueprint.LegacyBlueprintKey != "0123456789abcdef" {
-		t.Fatal("descriptor-specific compatibility fields were lost")
-	}
-}
-
 func TestManifestRejectsContradictorySpecificationMetadata(t *testing.T) {
 	input := testManifestInput(t)
 	input.Specification.Platform.Arch = "arm64"

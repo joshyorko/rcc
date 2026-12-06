@@ -173,7 +173,7 @@ func TestHTTPOptionsUseProxyNoProxyAndCustomCAForRealRequests(t *testing.T) {
 		_, _ = io.Copy(w, response.Body)
 	}))
 	defer proxy.Close()
-	client, err := NewHTTPWithOptions(target.URL, HTTPOptions{ProxyURL: proxy.URL, NoProxy: target.Listener.Addr().String()})
+	client, err := NewHTTPWithOptions(target.URL, HTTPOptions{Client: target.Client(), ProxyURL: proxy.URL, NoProxy: target.Listener.Addr().String()})
 	if err != nil {
 		t.Fatal(err)
 	}

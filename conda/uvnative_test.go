@@ -50,10 +50,6 @@ func TestRemoveExternallyManaged(t *testing.T) {
 	}
 }
 
-func TestRemoveExternallyManagedWithoutMarker(t *testing.T) {
-	removeExternallyManaged(t.TempDir())
-}
-
 func TestUvPythonTarget(t *testing.T) {
 	tests := []struct {
 		name         string

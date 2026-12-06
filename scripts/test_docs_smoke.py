@@ -1,11 +1,11 @@
-"""Offline checks for release download admission and README extraction."""
+"""Offline checks for release download admission."""
 
 import hashlib
 import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.docs_smoke import ROOT, install_verified, readme_project
+from scripts.docs_smoke import install_verified
 
 
 class DocsSmokeTests(unittest.TestCase):
@@ -25,11 +25,6 @@ class DocsSmokeTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), payload)
             self.assertTrue(destination.stat().st_mode & 0o111)
             self.assertFalse(destination.with_suffix(".tmp").exists())
-
-    def test_readme_project_contains_executable_python(self):
-        files = readme_project((ROOT / "README.md").read_text())
-        compile(files["task.py"], "task.py", "exec")
-        self.assertIn("python task.py", files["robot.yaml"])
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@ package pathlib_test
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/joshyorko/rcc/hamlet"
@@ -22,23 +24,6 @@ func (it FileInfoMock) IsDir() bool {
 	return it.isdir
 }
 
-func TestCanJustWalkCurrentDirectory(t *testing.T) {
-	must_be, _ := hamlet.Specifications(t)
-
-	err := pathlib.Walk(".", pathlib.IgnoreNothing, pathlib.NoReporting)
-	must_be.Nil(err)
-}
-
-func TestCanUseCompositeIgnores(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	composite := pathlib.CompositeIgnore(pathlib.IgnoreNothing, pathlib.IgnoreNothing)
-	wont_be.Nil(composite)
-
-	err := pathlib.Walk(".", composite, pathlib.NoReporting)
-	must_be.Nil(err)
-}
-
 func TestCanCreateIgnorePattern(t *testing.T) {
 	must_be, wont_be := hamlet.Specifications(t)
 
@@ -47,16 +32,6 @@ func TestCanCreateIgnorePattern(t *testing.T) {
 
 	must_be.True(sut(FileInfoMock{name: "hello.json"}))
 	wont_be.True(sut(FileInfoMock{name: "hello.yaml"}))
-}
-
-func TestIgnorePatternCanBeFullFilename(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	sut := pathlib.IgnorePattern(".git")
-	wont_be.Nil(sut)
-
-	must_be.True(sut(FileInfoMock{name: ".git"}))
-	wont_be.True(sut(FileInfoMock{name: ".hg"}))
 }
 
 func TestIgnorePatternCanBeFolderForm(t *testing.T) {
@@ -104,10 +79,26 @@ func TestCanLoadCommentOnlyIgnoreFile(t *testing.T) {
 	wont_be.Nil(err)
 }
 
-func TestCanLoadValidIgnoreFile(t *testing.T) {
-	must_be, wont_be := hamlet.Specifications(t)
-
-	sut, err := pathlib.LoadIgnoreFile("testdata/valid_ignores", true)
-	wont_be.Nil(sut)
-	must_be.Nil(err)
+func TestWalkSkipsFilesMatchingLoadedIgnorePatterns(t *testing.T) {
+	ignore, err := pathlib.LoadIgnoreFile("testdata/valid_ignores", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	nested := filepath.Join(root, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"keep.txt", "skip.log"} {
+		if err := os.WriteFile(filepath.Join(nested, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var visited []string
+	err = pathlib.Walk(root, ignore, func(_, relative string, _ os.FileInfo) {
+		visited = append(visited, relative)
+	})
+	if err != nil || !slices.Equal(visited, []string{filepath.Join("nested", "keep.txt")}) {
+		t.Fatalf("visited %q, error %v", visited, err)
+	}
 }

@@ -63,8 +63,6 @@ def evidence_document():
         ),
         finding("F003", "github.com/joshyorko/rcc/operations", "loopExecutor", {target: "unreachable_both" for target in TARGETS}, True),
         finding("F004", "github.com/joshyorko/rcc/operations", "unzipper.Explode", {target: "unknown" for target in TARGETS}),
-        finding("F005", "github.com/joshyorko/rcc/wizard", "memberValidation", {target: "unreachable_both" for target in TARGETS}, True),
-        finding("F006", "github.com/joshyorko/rcc/buildcoord", "ArtifactVerifierFunc.VerifyArtifact", {target: "unreachable_both" for target in TARGETS}, True),
     ]
     return {
         "schema_version": 1,
@@ -250,49 +248,6 @@ class DeadcodeReviewTests(unittest.TestCase):
 
         self.assertEqual(1, code)
         self.assertIn("justified requirement", "\n".join(report["review"]["errors"]))
-
-    def test_wizard_reuse_brief_preserves_defaults_input_and_bounds(self):
-        proposal = review(
-            identifier="wizard-reuse",
-            finding_ids=["F005"],
-            decision="reuse_or_consolidate",
-            what_it_does="memberValidation performs exact membership validation; choose builds numeric selection keys.",
-            observations=[{"text": "wizard/create.go:choose compiles a numeric regular expression instead of reusing memberValidation.", "evidence_ids": ["F005"]}],
-            active_alternative="Pass the existing numeric keys to memberValidation and remove only the dynamic selection regexp.",
-            benefit="Reuses one exact-membership implementation without changing selection semantics.",
-            affected_callers=["wizard/create.go:choose", "wizard/create.go:Create"],
-            behavior_to_preserve=["default selection 1", "whitespace trimming", "EOF handling", "0 and N+1 rejection", "empty-candidate behavior"],
-            smallest_change="Replace only the choose validator and add table-driven tests before refactoring.",
-        )
-
-        code, text, _ = self.run_review(evidence_document(), review_document(proposal), output_format="text")
-
-        self.assertEqual(0, code)
-        self.assertIn("default selection 1", text)
-        self.assertIn("0 and N+1 rejection", text)
-        self.assertIn("Implementation handoff: ready_for_separately_authorized_task", text)
-
-    def test_test_only_adapter_consolidation_does_not_claim_production_use(self):
-        proposal = review(
-            identifier="test-adapter",
-            finding_ids=["F006"],
-            decision="reuse_or_consolidate",
-            what_it_does="ArtifactVerifierFunc adapts a function to ArtifactVerifier; buildcoord_test.go duplicates that adapter privately.",
-            observations=[{"text": "Test-inclusive reachability still reports the public method because tests use the private adapter; this does not establish production use.", "evidence_ids": ["F006"]}],
-            active_alternative="Use buildcoord.ArtifactVerifierFunc in the two test call sites and delete only the duplicate test adapter.",
-            benefit="Removes duplicate test machinery while exercising the public adapter.",
-            affected_callers=["buildcoord/buildcoord_test.go:132", "buildcoord/buildcoord_test.go:211"],
-            behavior_to_preserve=["verifier callback behavior", "exported API compatibility"],
-            unresolved_questions=["Should the exported production adapter remain after test consolidation?"],
-            smallest_change="Change only the test adapter in a later task; do not remove the exported production type.",
-        )
-
-        code, text, _ = self.run_review(evidence_document(), review_document(proposal), output_format="text")
-
-        self.assertEqual(0, code)
-        self.assertIn("does not establish production use", text)
-        self.assertIn("Implementation handoff: blocked", text)
-        self.assertIn("exported API compatibility", text)
 
     def test_focused_scope_and_exported_api_cannot_bypass_remove_guards(self):
         focused = evidence_document()

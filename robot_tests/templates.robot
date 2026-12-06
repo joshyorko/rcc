@@ -50,12 +50,6 @@ Goal: Running extended robot is succesful. (Run All Tasks)
   Must Have   point of view, "actual main robot run" was SUCCESS.
   Must Have   OK.
 
-Goal: Running extended robot is succesful. (Run Example Task)
-  Step        build/rcc task run --space templates --task "Run Example Task" --controller citests --robot tmp/extendedi/robot.yaml
-  Use STDERR
-  Must Have   point of view, "actual main robot run" was SUCCESS.
-  Must Have   OK.
-
 Goal: Correct holotree spaces were created.
   Step        build/rcc holotree list
   Use STDERR

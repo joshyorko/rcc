@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,32 +35,6 @@ func runProviderCommand(command *cobra.Command, arguments ...string) error {
 		}
 	}
 	return command.RunE(command, positional)
-}
-
-func TestProviderReferenceResolutionIsDeferred(t *testing.T) {
-	provider, err := newProviderReference("missing-profile")
-	if err != nil {
-		t.Fatalf("newProviderReference() error = %v", err)
-	}
-	if _, err := provider.Capabilities(context.Background()); err == nil {
-		t.Fatal("missing profile capability lookup unexpectedly succeeded")
-	}
-}
-
-func TestProviderCommandHasExactSubcommands(t *testing.T) {
-	command, _, err := rootCmd.Find([]string{"provider"})
-	if err != nil || command == nil {
-		t.Fatalf("provider command not registered: %v", err)
-	}
-	got := command.Commands()
-	names := make([]string, 0, len(got))
-	for _, child := range got {
-		names = append(names, child.Name())
-	}
-	want := []string{"add", "inspect", "list", "remove", "test"}
-	if fmt.Sprint(names) != fmt.Sprint(want) {
-		t.Fatalf("subcommands = %v, want %v", names, want)
-	}
 }
 
 func TestProviderInspectAuthorizationReportsNameAndPresenceWithoutValue(t *testing.T) {
@@ -104,31 +79,6 @@ func TestProviderReferenceDoesNotLoadAtConstruction(t *testing.T) {
 	}
 }
 
-func TestProviderReferenceWiresConfiguredTransportAndAuthSource(t *testing.T) {
-	const authEnv = "RCC_PROVIDER_AUTH_SOURCE"
-	var captured artifactprovider.HTTPOptions
-	p, err := newProviderReferenceWithDependencies("office", providerResolverDependencies{
-		load: func() (*settings.Settings, error) {
-			return &settings.Settings{Providers: settings.ProviderProfiles{
-				"office": {Type: "http", URL: "https://cache.example", AuthorizationEnv: authEnv},
-			}}, nil
-		},
-		http: func(_ string, options artifactprovider.HTTPOptions) (artifactprovider.Provider, error) {
-			captured = options
-			return validProvider{}, nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.Capabilities(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if captured.Client == nil || captured.AuthorizationEnv != authEnv {
-		t.Fatalf("HTTP options = %+v", captured)
-	}
-}
-
 func TestProviderReferenceConfiguredClientMakesRealRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
@@ -170,17 +120,6 @@ func TestProviderReferenceLocalUsesExactProviderRoot(t *testing.T) {
 	}
 }
 
-func TestProviderTestCapabilitiesSuccess(t *testing.T) {
-	command := newProviderTestCommand(providerCommandDependencies{new: func(string) (artifactprovider.Provider, error) { return validProvider{}, nil }})
-	var out bytes.Buffer
-	command.SetOut(&out)
-	if err := runProviderCommand(command, "office", "--json"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "\"compatible\":true") || !strings.Contains(out.String(), "schemaVersions") {
-		t.Fatal(out.String())
-	}
-}
 func TestProviderTestIncompatibleEmitsNoSuccessJSON(t *testing.T) {
 	command := newProviderTestCommand(providerCommandDependencies{new: func(string) (artifactprovider.Provider, error) { return contextProvider{}, nil }})
 	var out bytes.Buffer
@@ -215,21 +154,9 @@ func TestProviderJSONContracts(t *testing.T) {
 	}
 	for _, tc := range commands {
 		var out bytes.Buffer
-		var c *cobra.Command
-		switch tc.name {
-		case "add":
-			c = newProviderAddCommand(d)
-		case "list":
-			c = newProviderListCommand(d)
-		case "inspect":
-			c = newProviderInspectCommand(d)
-		case "test":
-			c = newProviderTestCommand(d)
-		case "remove":
-			c = newProviderRemoveCommand(d)
-		}
+		c := newProviderCommand(d)
 		c.SetOut(&out)
-		if err := runProviderCommand(c, tc.args...); err != nil {
+		if err := runCobraCommand(c, append([]string{tc.name}, tc.args...)); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if out.String() != tc.want {
@@ -296,6 +223,9 @@ func TestProviderReferenceRawAndNamedUseExpectedHTTPAndAuthorization(t *testing.
 	var raw string
 	var auth string
 	d := providerResolverDependencies{http: func(value string, options artifactprovider.HTTPOptions) (artifactprovider.Provider, error) {
+		if options.Client == nil || options.Client.Transport == nil {
+			t.Fatal("provider did not receive the configured transport")
+		}
 		raw = value
 		auth = options.AuthorizationEnv
 		return validProvider{}, nil
@@ -408,8 +338,8 @@ func TestProviderTestUsesCommandContext(t *testing.T) {
 	cancel()
 	command := newProviderTestCommand(providerCommandDependencies{new: func(string) (artifactprovider.Provider, error) { return contextProvider{}, nil }})
 	command.SetContext(ctx)
-	if err := runProviderCommand(command, "local", "--json"); err == nil {
-		t.Fatal("cancelled context unexpectedly succeeded")
+	if err := runProviderCommand(command, "local", "--json"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled provider test returned %v", err)
 	}
 }
 

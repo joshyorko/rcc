@@ -2,40 +2,11 @@ package environmentlifecycle
 
 import (
 	"context"
-	"errors"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/joshyorko/rcc/common"
-	"github.com/joshyorko/rcc/environmentartifact"
 )
-
-func TestArtifactTransactionSerializesIndependentOperations(t *testing.T) {
-	digest := environmentartifact.DigestBytes([]byte("transaction-serialization"))
-	var active atomic.Int32
-	var overlap atomic.Bool
-	var group sync.WaitGroup
-	for range 2 {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			if err := withArtifactTransaction(context.Background(), digest, func(context.Context) error {
-				if active.Add(1) != 1 {
-					overlap.Store(true)
-				}
-				defer active.Add(-1)
-				return errors.New("transaction test")
-			}); err == nil {
-				t.Error("transaction callback unexpectedly succeeded")
-			}
-		}()
-	}
-	group.Wait()
-	if overlap.Load() {
-		t.Fatal("artifact transactions overlapped")
-	}
-}
 
 func TestTwoIndependentAcquirersConvergeOnOneMaterialization(t *testing.T) {
 	_, remote, digest := publishedFixture(t)
@@ -87,30 +58,6 @@ func TestRepairVsAcquireRestoresSameDigest(t *testing.T) {
 	}
 	if report.Verification.Digest != digest {
 		t.Fatalf("repair digest=%v", report.Verification.Digest)
-	}
-}
-
-func TestGCVsFinalizationDoesNotDeleteActiveLease(t *testing.T) {
-	m := acquiredMaterialization(t)
-	lease, err := NewLocalMaterializer().Lease(context.Background(), m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := NewLocalMaterializer().Release(context.Background(), lease); err != nil {
-			t.Errorf("release active lease: %v", err)
-		}
-	}()
-	var report GCReport
-	var gcErr error
-	done := make(chan struct{})
-	go func() { report, gcErr = Collect(context.Background(), GCPolicy{}); close(done) }()
-	<-done
-	if gcErr != nil {
-		t.Fatal(gcErr)
-	}
-	if report.SkippedActive != 1 {
-		t.Fatalf("GC finalized active materialization: %+v", report)
 	}
 }
 

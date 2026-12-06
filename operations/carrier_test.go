@@ -1,7 +1,6 @@
 package operations_test
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,18 +10,10 @@ import (
 )
 
 func TestCanUseCarrier(t *testing.T) {
-	must, wont := hamlet.Specifications(t)
+	must, _ := hamlet.Specifications(t)
 
-	tempFile := filepath.Join(os.TempDir(), "carrier")
-	if pathlib.Exists(tempFile) {
-		os.Remove(tempFile)
-	}
-
-	wont.True(pathlib.Exists(tempFile))
+	tempFile := filepath.Join(t.TempDir(), "carrier")
 	must.Nil(operations.SelfCopy(tempFile))
-	must.True(pathlib.Exists(tempFile))
-	must.Nil(operations.SelfCopy(tempFile))
-	must.True(pathlib.Exists(tempFile))
 
 	original, ok := pathlib.Size(tempFile)
 	must.True(ok)

@@ -54,7 +54,11 @@ func TestObjectIndexAcceptsRepresentativeActionsClosure(t *testing.T) {
 func TestDeferredProviderResolvesOnce(t *testing.T) {
 	var calls atomic.Int32
 	deferred := NewDeferred(func() (Provider, error) { calls.Add(1); return &Filesystem{}, nil })
-	_, _ = deferred.Capabilities(context.Background())
+	for range 2 {
+		if _, err := deferred.Capabilities(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if calls.Load() != 1 {
 		t.Fatalf("resolver calls = %d", calls.Load())
 	}

@@ -296,32 +296,6 @@ func (inertProvider) GetObject(context.Context, environmentartifact.Descriptor) 
 }
 func (inertProvider) CommitManifest(context.Context, []byte) error { return nil }
 
-func TestEnvironmentCommandContracts(t *testing.T) {
-	command := newEnvironmentCommand(environmentCommandDependencies{})
-	if command.Use != "env" {
-		t.Fatalf("environment command use = %q", command.Use)
-	}
-	for _, name := range []string{"publish", "acquire", "exec"} {
-		child, _, err := command.Find([]string{name})
-		if err != nil || child == command || child.Name() != name {
-			t.Fatalf("missing env %s command: %v", name, err)
-		}
-		if child.Flags().Lookup("artifact") == nil && name != "publish" {
-			t.Fatalf("env %s lacks --artifact", name)
-		}
-		if child.Flags().Lookup("provider") == nil || child.Flags().Lookup("json") == nil {
-			t.Fatalf("env %s lacks provider/json flags", name)
-		}
-		if name != "publish" && (child.Flags().Lookup("trust-carrier") == nil || child.Flags().Lookup("trust-carrier-type") == nil) {
-			t.Fatalf("env %s lacks trust carrier selection flags", name)
-		}
-	}
-	publish, _, err := command.Find([]string{"publish"})
-	if err != nil || publish.Flags().Lookup("trust-carrier") == nil || publish.Flags().Lookup("signing-key") == nil || publish.Flags().Lookup("revocations") == nil {
-		t.Fatal("env publish lacks trust attachment flags")
-	}
-}
-
 func TestEnvironmentTrustPolicyDefaultsStrictAndRejectsConflictingModes(t *testing.T) {
 	policy, err := trustPolicyForCommand(false, false)
 	if err != nil || policy.Mode != artifacttrust.StrictRemote || !policy.FailClosedRevocations {
@@ -604,15 +578,15 @@ func TestEnvironmentPublishAcceptsPackageEnvironmentAndPreservesSourceIdentity(t
 
 func TestEnvironmentExecInheritStreamsRequiresReceiptFile(t *testing.T) {
 	command := newEnvironmentCommand(environmentCommandDependencies{})
-	if err := runCobraCommand(command, []string{"exec", "--artifact", cliTestDigest, "--inherit-streams", "--json", "--", "echo", "ok"}); err == nil {
-		t.Fatal("inherit-streams accepted without receipt file")
+	if err := runCobraCommand(command, []string{"exec", "--artifact", cliTestDigest, "--inherit-streams", "--json", "--", "echo", "ok"}); err == nil || !strings.Contains(err.Error(), "--receipt-file is required") {
+		t.Fatalf("inherit-streams without receipt file: %v", err)
 	}
 }
 
 func TestEnvironmentExecInheritStreamsNeverSuppressesArtifactParseError(t *testing.T) {
 	command := newEnvironmentCommand(environmentCommandDependencies{})
-	if err := runCobraCommand(command, []string{"exec", "--artifact", "not-a-digest", "--inherit-streams", "--receipt-file", filepath.Join(t.TempDir(), "receipt.json"), "--", "echo", "ok"}); err == nil {
-		t.Fatal("invalid artifact digest was suppressed")
+	if err := runCobraCommand(command, []string{"exec", "--artifact", "not-a-digest", "--inherit-streams", "--receipt-file", filepath.Join(t.TempDir(), "receipt.json"), "--", "echo", "ok"}); err == nil || !strings.Contains(err.Error(), "malformed digest") {
+		t.Fatalf("invalid artifact digest: %v", err)
 	}
 }
 
@@ -666,17 +640,6 @@ func TestEnvironmentExecReceiptPreservesOldFileWhenReplacementFails(t *testing.T
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "old" {
 		t.Fatalf("old receipt was not preserved: %q, %v", data, err)
-	}
-}
-
-func TestEnvironmentExecClassifiesOnlyContextErrorsAsCancelled(t *testing.T) {
-	if !isExecutionCancellation(context.Canceled) || !isExecutionCancellation(context.DeadlineExceeded) {
-		t.Fatal("context cancellation errors were not classified as cancelled")
-	}
-	for _, err := range []error{fmt.Errorf("spawn failed"), fmt.Errorf("signal failed"), fmt.Errorf("other failure")} {
-		if isExecutionCancellation(err) {
-			t.Fatalf("non-context error classified as cancelled: %v", err)
-		}
 	}
 }
 

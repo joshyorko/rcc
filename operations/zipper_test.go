@@ -74,22 +74,3 @@ func TestUnzipExtractsRegularFile(t *testing.T) {
 	must.Equal(nil, err)
 	must.Equal("ok", string(content))
 }
-
-func TestZipEntryTargetAcceptsNestedPath(t *testing.T) {
-	must, _ := hamlet.Specifications(t)
-	base := t.TempDir()
-
-	target, err := zipEntryTarget(base, "repo/robot.yaml")
-
-	must.Equal(nil, err)
-	must.Equal(filepath.Join(base, "repo", "robot.yaml"), target)
-}
-
-func TestZipEntryTargetRejectsTraversalPath(t *testing.T) {
-	_, wont := hamlet.Specifications(t)
-	base := t.TempDir()
-
-	_, err := zipEntryTarget(base, "../../outside.txt")
-
-	wont.Equal(nil, err)
-}

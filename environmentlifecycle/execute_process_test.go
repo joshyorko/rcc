@@ -64,12 +64,19 @@ func TestExecutionCallerDeathAfterSpawn(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
 	survived := filepath.Join(t.TempDir(), "survived")
 	command := executionProcessHelperCommand(t, "after-spawn", ready, survived)
-	if err := command.Run(); err != nil {
-		t.Fatalf("post-spawn helper failed: %v", err)
-	}
-	if err := waitForExecutionFileAbsent(survived, 3*time.Second); err != nil {
+	// Output waits for EOF on the pipe inherited by the child. A surviving
+	// child keeps it open even after the helper exits.
+	command.WaitDelay = 3 * time.Second
+	output, err := command.Output()
+	if err != nil {
 		killExecutionTestChild(t, ready)
-		t.Fatal(err)
+		t.Fatalf("waiting for child exit: %v", err)
+	}
+	if !strings.Contains(string(output), "child running\n") {
+		t.Fatalf("missing child readiness output: %q", output)
+	}
+	if _, err := os.Stat(survived); !os.IsNotExist(err) {
+		t.Fatalf("child survived its caller or marker could not be checked: %v", err)
 	}
 }
 
@@ -127,7 +134,7 @@ func TestExecutionProcessHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 	case "after-spawn":
-		executionProcessHelperRunsChild(t, arguments[0], arguments[1], arguments[2])
+		executionProcessHelperRunsChild(t, arguments[1], arguments[2])
 	case "after-child-exit":
 		materializer := executionProcessTestMaterializer{}
 		command := []string{os.Args[0], "-test.run=^TestExecutionProcessChildHelper$", "--", "short", arguments[1], arguments[2]}
@@ -156,6 +163,9 @@ func TestExecutionProcessChildHelper(t *testing.T) {
 		"never-started": "started",
 	}[arguments[0]]
 	if arguments[0] == "long" {
+		if _, err := fmt.Fprintln(os.Stdout, "child running"); err != nil {
+			t.Fatal(err)
+		}
 		ready = fmt.Sprintf("%d", os.Getpid())
 	}
 	if err := os.WriteFile(arguments[1], []byte(ready), 0o600); err != nil {
@@ -205,13 +215,14 @@ func executionProcessHelperCommand(t *testing.T, mode, first, second string) *ex
 	return command
 }
 
-func executionProcessHelperRunsChild(t *testing.T, mode, ready, proof string) {
+func executionProcessHelperRunsChild(t *testing.T, ready, proof string) {
 	t.Helper()
 	command := []string{os.Args[0], "-test.run=^TestExecutionProcessChildHelper$", "--", "long", ready, proof}
-	done := make(chan error, 1)
 	go func() {
-		_, _, err := Execute(context.Background(), executionProcessTestMaterializer{}, Materialization{}, command)
-		done <- err
+		_, _, err := ExecuteWithStreams(context.Background(), executionProcessTestMaterializer{}, Materialization{}, command, nil, os.Stdout, nil)
+		if err != nil {
+			t.Error(err)
+		}
 	}()
 	waitForExecutionFile(t, ready, 3*time.Second)
 	os.Exit(0)
@@ -235,21 +246,6 @@ func waitForExecutionFile(t *testing.T, path string, timeout time.Duration) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", path)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func waitForExecutionFileAbsent(path string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for {
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("caller-death child survived: %s", path)
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("stat %s: %w", path, err)
-		}
-		if time.Now().After(deadline) {
-			return nil
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

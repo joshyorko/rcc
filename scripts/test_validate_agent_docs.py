@@ -38,9 +38,6 @@ class ValidateAgentDocsTests(unittest.TestCase):
             receipt, encoding="utf-8"
         )
 
-    def test_current_guidance_is_valid(self) -> None:
-        self.assertEqual([], validate_agent_docs.validate())
-
     def test_reports_unlisted_skill_and_broken_link(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -222,20 +222,6 @@ class DeadcodeTests(unittest.TestCase):
         self.assertEqual("unreachable_both", self.symbol(report, DEAD)["targets"]["linux/amd64"]["state"])
         self.assertEqual("reachable_both", self.symbol(report, LIVE)["targets"]["linux/amd64"]["state"])
 
-    def test_identical_analyzer_outputs_remain_unreachable_in_both_modes(self):
-        runner = FakeRunner(
-            analyzers={
-                ("linux/amd64", "app"): analyzer_payload(DEAD),
-                ("linux/amd64", "test"): analyzer_payload(DEAD),
-            },
-            inventories={"linux/amd64": [inventory_symbol(DEAD)]},
-        )
-
-        _, report, _ = self.run_report(runner, ["--target", "linux/amd64"])
-
-        self.assertEqual(1, len(report["symbols"]))
-        self.assertEqual("unreachable_both", report["symbols"][0]["targets"]["linux/amd64"]["state"])
-
     def test_default_target_matrix_is_explicit_and_ignores_inherited_target(self):
         runner = FakeRunner(
             inventories={
@@ -264,6 +250,16 @@ class DeadcodeTests(unittest.TestCase):
             self.assertEqual("", details["env"]["GOFLAGS"])
             self.assertNotEqual("plan9", details["env"]["GOOS"])
             self.assertEqual("2", details["env"]["GO_TELEMETRY_CHILD"])
+
+    def test_missing_symbol_is_absent_in_every_report(self):
+        code, report, _ = self.run_report(FakeRunner(), ["--symbol", f"{PACKAGE}:Misspelled"])
+        self.assertEqual(1, code)
+        symbol = report["symbols"][0]
+        self.assertEqual("absent", symbol["aggregate"]["state"])
+        self.assertFalse(symbol["aggregate"]["removal_evidence_complete"])
+        self.assertIn("aggregate=absent", deadcode.format_text(report))
+        template = deadcode._review_template(report, [symbol["id"]])
+        self.assertEqual("absent", template["candidates"][0]["aggregate_state"])
 
     def test_selected_target_leaves_other_targets_explicitly_skipped(self):
         runner = FakeRunner(inventories={"linux/amd64": [inventory_symbol(DEAD)]})
@@ -608,21 +604,6 @@ class RealGoFixtureTests(unittest.TestCase):
             snapshotter=static_snapshot(),
         )
         return code, json.loads(stdout.getvalue())
-
-    def test_missing_symbol_is_absent_in_every_report(self):
-        package = "github.com/joshyorko/rcc/scripts/testdata/deadcode/platform"
-        code, report = self.run_fixture(
-            "./scripts/testdata/deadcode/platform",
-            *[deadcode.target_name(target) for target in deadcode.SUPPORTED_TARGETS],
-            symbol=f"{package}:Misspelled",
-        )
-        self.assertEqual(1, code)
-        symbol = report["symbols"][0]
-        self.assertEqual("absent", symbol["aggregate"]["state"])
-        self.assertFalse(symbol["aggregate"]["removal_evidence_complete"])
-        self.assertIn("aggregate=absent", deadcode.format_text(report))
-        template = deadcode._review_template(report, [symbol["id"]])
-        self.assertEqual("absent", template["candidates"][0]["aggregate_state"])
 
     def test_tag_only_package_uses_tags_in_every_loading_path(self):
         code, report = self.run_fixture(

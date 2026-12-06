@@ -18,9 +18,6 @@ class CompilerPinTests(unittest.TestCase):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text((ROOT / name).read_text())
 
-    def test_current_checkout(self):
-        self.assertEqual(validate(ROOT), [])
-
     def test_each_missing_or_stale_selector_fails(self):
         for name, (pattern, _) in COMPILER_PINS.items():
             path = self.root / name

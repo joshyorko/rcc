@@ -335,9 +335,9 @@ func TestExactPlatformProbeProgramParsesForEverySupportedOSBranch(t *testing.T) 
 		if !strings.Contains(program, branch) {
 			t.Fatalf("platform probe lost %s branch", branch)
 		}
-		if output, err := exec.Command(python, "-c", "import sys; compile(sys.argv[1], '<platform-probe>', 'exec')", program).CombinedOutput(); err != nil {
-			t.Fatalf("platform probe branch %s does not parse: %v\n%s", branch, err, output)
-		}
+	}
+	if output, err := exec.Command(python, "-c", "import sys; compile(sys.argv[1], '<platform-probe>', 'exec')", program).CombinedOutput(); err != nil {
+		t.Fatalf("platform probe does not parse: %v\n%s", err, output)
 	}
 }
 

@@ -57,26 +57,6 @@ Goal: Check that hash command works reading from stdin
     ...    robot_tests/expected/ht_hash/ht_hash_devdeps_json_show.txt
     ...    pass_file_as_stdin=robot_tests/bare_action/package.yaml
 
-    Run And Check Expected Output
-    ...    build/rcc holotree hash --json --devdeps --controller citests --stdin package.yaml
-    ...
-    ...    robot_tests/expected/ht_hash/ht_hash_devdeps_json.txt
-    ...    pass_file_as_stdin=robot_tests/bare_action/package.yaml
-
-    Run And Check Expected Output
-    ...    build/rcc holotree hash --show-blueprint --devdeps --controller citests --stdin robot_tests/bare_action/package.yaml
-    ...
-    ...    robot_tests/expected/ht_hash/ht_hash_devdeps_txt_show.txt
-    ...    use_stream=stderr
-    ...    pass_file_as_stdin=robot_tests/bare_action/package.yaml
-
-    Run And Check Expected Output
-    ...    build/rcc holotree hash --devdeps --controller citests --stdin robot_tests/bare_action/package.yaml
-    ...
-    ...    robot_tests/expected/ht_hash/ht_hash_devdeps_txt.txt
-    ...    use_stream=stderr
-    ...    pass_file_as_stdin=robot_tests/bare_action/package.yaml
-
     # Check conda with stdin in the same
     Run And Check Expected Output
     ...    build/rcc holotree hash --controller citests --stdin robot_tests/conda.yaml

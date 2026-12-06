@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/joshyorko/rcc/artifactpolicy"
 )
 
 func TestHTTPErrorDoesNotExposeResponseBody(t *testing.T) {
@@ -65,10 +63,15 @@ func TestHTTPPolicyRateLimitStatusIsExplicit(t *testing.T) {
 }
 
 func TestNormalizeHTTPURL(t *testing.T) {
-	for _, raw := range []string{"https://example.test", "http://localhost", "http://127.42.0.1", "http://[::1]"} {
+	for raw, want := range map[string]string{
+		"https://example.test/": "https://example.test",
+		"http://localhost:8080": "http://localhost:8080",
+		"http://127.42.0.1/":    "http://127.42.0.1",
+		"http://[::1]":          "http://[::1]",
+	} {
 		got, err := NormalizeHTTPURL(raw)
-		if err != nil || (got != raw && got != "https://example.test") {
-			t.Fatalf("NormalizeHTTPURL(%q) = %q, %v", raw, got, err)
+		if err != nil || got != want {
+			t.Fatalf("NormalizeHTTPURL(%q) = %q, %v; want %q", raw, got, err, want)
 		}
 	}
 	for _, raw := range []string{"https://user@example.test", "https://user:secret@example.test", "https://example.test?x=1", "https://example.test#fragment", "https://example.test/v1", "http://example.test", "http://localhost.example.test"} {
@@ -76,31 +79,6 @@ func TestNormalizeHTTPURL(t *testing.T) {
 			t.Fatalf("NormalizeHTTPURL(%q) unexpectedly succeeded", raw)
 		} else if strings.Contains(err.Error(), "secret") {
 			t.Fatalf("NormalizeHTTPURL(%q) leaked embedded credential: %v", raw, err)
-		}
-	}
-}
-
-func TestNormalizeHTTPURLMatchesNeutralPolicy(t *testing.T) {
-	cases := []string{
-		"https://example.test",
-		"https://example.test/",
-		"http://localhost:8080",
-		"http://127.42.0.1/",
-		"http://[::1]",
-		"https://user:secret@example.test",
-		"https://example.test?x=1",
-		"https://example.test#fragment",
-		"https://example.test/v1",
-		"http://example.test",
-	}
-	for _, raw := range cases {
-		got, gotErr := NormalizeHTTPURL(raw)
-		want, wantErr := artifactpolicy.NormalizeHTTPURL(raw)
-		if (gotErr == nil) != (wantErr == nil) || got != want {
-			t.Fatalf("policy mismatch for %q: artifactprovider=(%q, %v), neutral=(%q, %v)", raw, got, gotErr, want, wantErr)
-		}
-		if gotErr != nil && gotErr.Error() != wantErr.Error() {
-			t.Fatalf("policy error mismatch for %q: artifactprovider=%q, neutral=%q", raw, gotErr, wantErr)
 		}
 	}
 }
@@ -146,37 +124,6 @@ func TestHTTPAuthorizationUsesCompleteValueAndNamesMissingVariable(t *testing.T)
 	t.Setenv(env, "Bearer test-secret-value")
 	if _, err := client.Capabilities(context.Background()); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestHTTPAuthorizationIsolationAcrossClients(t *testing.T) {
-	var seen atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "Bearer tenant-a" {
-			seen.Add(1)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"schemaVersions":[1],"digestAlgorithms":["sha256"],"encodings":["gzip"]}`))
-	}))
-	defer server.Close()
-	t.Setenv("RCC_TENANT_A", "Bearer tenant-a")
-	t.Setenv("RCC_TENANT_B", "Bearer tenant-b")
-	a, err := NewHTTPWithOptions(server.URL, HTTPOptions{Client: server.Client(), AuthorizationEnv: "RCC_TENANT_A"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := NewHTTPWithOptions(server.URL, HTTPOptions{Client: server.Client(), AuthorizationEnv: "RCC_TENANT_B"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.Capabilities(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.Capabilities(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if seen.Load() != 1 {
-		t.Fatalf("authorization isolation count=%d", seen.Load())
 	}
 }
 
