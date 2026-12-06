@@ -43,6 +43,18 @@ rcc run -r developer/toolkit.yaml --dev -t unitTests
 You can also run tests running `invoke` directly from your CLI, or run `go test` - when running unit tests
 outside of `invoke` however, make sure `GOARCH` env variable is set to `amd64`, as some tests may rely on it.
 
+### Replay the test purge on Linux amd64
+
+Run the fault checks from the checkout containing the replay tool. Pass a commit to test its source and its tests together. With no argument, the task checks `HEAD`.
+
+```sh
+rcc run -r developer/toolkit.yaml --dev -t verifyTestSignals -- HEAD
+```
+
+The task prepares assets in a temporary Git worktree, checks each unmodified suite, then changes one behavior at a time. A detected fault must fail the expected assertion. The task prints `SURVIVED` when a suite accepts a fault and exits nonzero if any survive. Source edits, builds and Robot outputs stay in the temporary checkout or its scratch directory. Localhost HTTP and the normal RCC and Go caches are required.
+
+To compare the original suite, first purge, and repaired tests, run the command with `c090b346`, `c642cec9`, and `4fa087b5` respectively. The probes cover the listed faults only. For the separate bounded readiness check, use the [materialization model and Go drives](../docs/skills/verify-materialization/SKILL.md#drive).
+
 ### Building the thing for local OS
 
 ```

@@ -5,6 +5,8 @@ tasks:
 devTasks:
   unitTests:
     shell: python call_invoke.py test
+  verifyTestSignals:
+    shell: python verify_test_signals.py
   micromambaAcceptance:
     shell: python call_invoke.py micromambaAcceptance
   build:
