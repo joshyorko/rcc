@@ -277,7 +277,14 @@ func TestHTTPRejectsOversizedMissingObjectsRequestLocally(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.MissingObjects(context.Background(), make([]environmentartifact.Descriptor, MaxDescriptorFanout+1)); err == nil {
+	descriptor := environmentartifact.Descriptor{
+		MediaType: "application/octet-stream", Digest: environmentartifact.DigestBytes([]byte("x")), Size: 1,
+	}
+	descriptors := make([]environmentartifact.Descriptor, MaxDescriptorFanout+1)
+	for i := range descriptors {
+		descriptors[i] = descriptor
+	}
+	if _, err := client.MissingObjects(context.Background(), descriptors); err == nil {
 		t.Fatal("client accepted an oversized descriptor list")
 	}
 }

@@ -3,6 +3,8 @@ package operations_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,15 @@ func TestCanGetEphemeralCustomEndpointAccountByName(t *testing.T) {
 }
 
 func TestCanCreateAndDeleteAccount(t *testing.T) {
+	// RCC reads its proxy settings during package initialization.
+	if os.Getenv("RCC_TEST_ACCOUNT_CHILD") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCanCreateAndDeleteAccount$")
+		cmd.Env = append(os.Environ(), "ROBOCORP_HOME="+t.TempDir(), "RCC_TEST_ACCOUNT_CHILD=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated account deletion: %v\n%s", err, output)
+		}
+		return
+	}
 	must_be, wont_be := hamlet.Specifications(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
