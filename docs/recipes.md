@@ -4,10 +4,16 @@
 ## How to see dependency changes?
 
 Since version 10.2.2, rcc can show dependency listings using
-`rcc robot dependencies` command. Listing always have two sided, "Wanted"
-which is content from dependencies.yaml file, and "Available" which is from
+`rcc robot dependencies` command. With an exported `dependencies.yaml`, the listing compares "Wanted"
+from that snapshot and "Available" from
 actual environment command was run against. Listing is also shown during
 robot runs.
+
+Without a snapshot, RCC reads the environment's effective identity (including selected
+development dependencies and ordered providers), falling back to its manifest for older
+environments. It reports requested constraints, missing requirements and transitive
+packages separately. Installed provider labels use recorded ownership; absent evidence is
+shown as unknown. Unsupported version ordering is shown as `Unknown`, never as satisfied.
 
 ### Why is this important?
 

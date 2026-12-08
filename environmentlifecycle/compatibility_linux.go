@@ -12,10 +12,12 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/joshyorko/rcc/conda"
 	"github.com/joshyorko/rcc/environmentartifact"
 )
 
 var glibcVersionPattern = regexp.MustCompile(`GLIBC_([0-9]+(?:\.[0-9]+)+)`)
+var linuxOriginPattern = regexp.MustCompile(`\$\{ORIGIN\}|\$ORIGIN\b`)
 
 const (
 	// Linux has no single user-space product version shared by distributions.
@@ -55,14 +57,18 @@ func platformCompatibilityRequirements(root string, platform environmentartifact
 }
 
 func linuxNativeRequirements(root string) ([]string, string, error) {
-	available := make(map[string]struct{})
+	activation := []string{}
+	for _, entry := range conda.LoadActivationEnvironment(root) {
+		if name, value, found := strings.Cut(entry, "="); found && name == "LD_LIBRARY_PATH" {
+			activation = filepath.SplitList(value)
+		}
+	}
 	var candidates []string
 	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if name, bundled := bundledEntryName(root, path, entry); bundled {
-			available[strings.ToLower(name)] = struct{}{}
+		if _, bundled := bundledEntryName(root, path, entry); bundled {
 			candidates = append(candidates, path)
 		}
 		return nil
@@ -77,14 +83,21 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 			continue
 		}
 		imports, importErr := file.ImportedLibraries()
-		_ = file.Close()
-		if importErr == nil {
-			for _, library := range imports {
-				if _, bundled := available[strings.ToLower(filepath.Base(library))]; !bundled {
-					required[library] = struct{}{}
-				}
+		if importErr != nil {
+			_ = file.Close()
+			return nil, "", fmt.Errorf("inspect ELF imports %s: %w", path, importErr)
+		}
+		for _, library := range imports {
+			bundled, resolveErr := linuxBundledLibrary(root, path, file, library, activation)
+			if resolveErr != nil {
+				_ = file.Close()
+				return nil, "", resolveErr
+			}
+			if !bundled {
+				required[library] = struct{}{}
 			}
 		}
+		_ = file.Close()
 		content, readErr := os.ReadFile(path)
 		if readErr == nil {
 			for _, match := range glibcVersionPattern.FindAllSubmatch(content, -1) {
@@ -96,6 +109,133 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 		}
 	}
 	return canonicalStrings(required), maximumGLIBC, nil
+}
+
+// linuxBundledLibrary only proves resolution from artifact-owned paths. Unknown
+// working directories, loader tokens, host search paths and inherited process
+// state remain external requirements under the existing name-based contract.
+func linuxBundledLibrary(root, path string, importer *elf.File, library string, activation []string) (bool, error) {
+	var paths []string
+	direct := strings.Contains(library, "/")
+	if direct {
+		paths = []string{library}
+	} else {
+		expand := func(values []string) []string {
+			var result []string
+			for _, value := range values {
+				for _, directory := range filepath.SplitList(value) {
+					directory = linuxOriginPattern.ReplaceAllStringFunc(directory, func(string) string { return filepath.Dir(path) })
+					result = append(result, directory)
+				}
+				if value == "" {
+					result = append(result, "")
+				}
+			}
+			return result
+		}
+		runpath, err := importer.DynString(elf.DT_RUNPATH)
+		if err != nil {
+			return false, err
+		}
+		if len(runpath) == 0 {
+			rpath, err := importer.DynString(elf.DT_RPATH)
+			if err != nil {
+				return false, err
+			}
+			paths = append(paths, expand(rpath)...)
+		}
+		// Only the recorded activation is portable evidence. Ambient builder
+		// variables and executable-relative tokens in LD_LIBRARY_PATH are not.
+		paths = append(paths, activation...)
+		paths = append(paths, expand(runpath)...)
+	}
+	for _, search := range paths {
+		// Empty/relative paths depend on the task working directory; an unknown
+		// earlier search entry can shadow a later artifact-owned library.
+		if search == "" || !filepath.IsAbs(search) || strings.Contains(search, "$") {
+			return false, nil
+		}
+		candidate := search
+		if !direct {
+			candidate = filepath.Join(search, library)
+		}
+		if !filepath.IsAbs(candidate) || !linuxPathWithin(root, candidate) {
+			return false, nil
+		}
+		info, err := os.Stat(candidate)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			return false, err
+		}
+		if !linuxPathWithin(root, resolved) {
+			return false, nil
+		}
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("bundled ELF dependency %s from %s is not a regular file", candidate, path)
+		}
+		provider, err := elf.Open(candidate)
+		if err != nil {
+			return false, fmt.Errorf("inspect bundled ELF dependency %s from %s: %w", candidate, path, err)
+		}
+		// The native loader skips wrong-class or wrong-machine candidates and keeps
+		// looking; their presence does not shadow a later native library.
+		if importer.Class != provider.Class || importer.Machine != provider.Machine {
+			_ = provider.Close()
+			continue
+		}
+		err = linuxLibraryABI(importer, provider, library)
+		_ = provider.Close()
+		if err != nil {
+			return false, fmt.Errorf("incompatible bundled ELF dependency %s from %s: %w", candidate, path, err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func linuxPathWithin(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) && !filepath.IsAbs(relative)
+}
+
+func linuxLibraryABI(importer, provider *elf.File, library string) error {
+	if provider.Type != elf.ET_DYN || importer.Class != provider.Class || importer.Data != provider.Data || importer.Machine != provider.Machine {
+		return fmt.Errorf("ELF type, class, byte order or machine does not match")
+	}
+	if importer.SectionByType(elf.SHT_GNU_VERNEED) == nil {
+		return nil
+	}
+	needs, err := importer.DynamicVersionNeeds()
+	if err != nil {
+		return err
+	}
+	for _, need := range needs {
+		if need.Name != library {
+			continue
+		}
+		definitions := map[string]bool{}
+		if provider.SectionByType(elf.SHT_GNU_VERDEF) != nil {
+			versions, err := provider.DynamicVersions()
+			if err != nil {
+				return err
+			}
+			for _, version := range versions {
+				definitions[version.Name] = true
+			}
+		}
+		for _, version := range need.Needs {
+			if version.Flags&elf.VER_FLG_WEAK == 0 && !definitions[version.Dep] {
+				return fmt.Errorf("missing required symbol version %s", version.Dep)
+			}
+		}
+	}
+	return nil
 }
 
 func environmentartifactVersionAtLeast(observed, minimum string) bool {

@@ -99,6 +99,7 @@ func normalizeShorthand(data []byte, actions, dev bool) (providerPlanYaml, error
 	}
 	var input struct {
 		Version      int                  `yaml:"schema-version"`
+		UVVersion    string               `yaml:"uv-version"`
 		Managers     managers             `yaml:"package-managers"`
 		Channels     []string             `yaml:"channels"`
 		Dependencies interface{}          `yaml:"dependencies"`
@@ -162,6 +163,18 @@ func normalizeShorthand(data []byte, actions, dev bool) (providerPlanYaml, error
 	if len(pypi) > 0 || input.Managers.Pypi != "" {
 		out.Layers = append(out.Layers, ProviderLayerYaml{Provider: input.Managers.Pypi, Packages: pypi})
 	}
+	if input.UVVersion != "" {
+		used := false
+		for i := range out.Layers {
+			if out.Layers[i].Provider == "uv-runtime" || out.Layers[i].Provider == "uv" {
+				out.Layers[i].Version = input.UVVersion
+				used = true
+			}
+		}
+		if !used {
+			return out, fmt.Errorf("uv-version requires a UV provider")
+		}
+	}
 	return out, nil
 }
 
@@ -204,6 +217,10 @@ func (p *providerPlanYaml) validate() error {
 		if provider == "uv" && l.ToolLock == nil && p.Layers[0].Provider == "uv-runtime" {
 			l.ToolLock = p.Layers[0].ToolLock
 			p.Layers[i].ToolLock = l.ToolLock
+			if l.Version == "" {
+				l.Version = p.Layers[0].Version
+				p.Layers[i].Version = l.Version
+			}
 		}
 		if l.ToolLock != nil {
 			if provider != "uv" && provider != "uv-runtime" {
@@ -218,8 +235,8 @@ func (p *providerPlanYaml) validate() error {
 			p.Layers[i].Version = l.ToolLock.Version
 		} else if l.Version == "" {
 			p.Layers[i].Version = pins[provider]
-		} else if provider == "uv" && exactUvVersion.MatchString(l.Version) {
-			// The owning Conda layer supplies this exact staged executable.
+		} else if (provider == "uv" || provider == "uv-runtime") && exactUvVersion.MatchString(l.Version) {
+			// Resolve the exact tool privately for this platform at build time.
 		} else if l.NativeToolPin == nil && l.Version != pins[provider] {
 			return fmt.Errorf("unsupported %s version %q", provider, l.Version)
 		}
@@ -250,7 +267,7 @@ func (p *providerPlanYaml) validate() error {
 			}
 		}
 		if provider == "uv-runtime" {
-			if l.ToolLock == nil {
+			if l.ToolLock == nil && l.Version == "" {
 				if _, _, _, ok := blobs.ProviderDefaultInfo("uv"); !ok {
 					return fmt.Errorf("uv-runtime requires a tool-lock or an embedded default")
 				}

@@ -155,6 +155,10 @@ search:
 }
 
 func CondaExecutionEnvironment(location string, inject []string, full bool) []string {
+	return condaExecutionEnvironment(location, inject, full, true)
+}
+
+func condaExecutionEnvironment(location string, inject []string, full, activation bool) []string {
 	environment := make([]string, 0, 100)
 	if full {
 		environment = append(environment, os.Environ()...)
@@ -211,12 +215,14 @@ func CondaExecutionEnvironment(location string, inject []string, full bool) []st
 		"RCC_VERSION="+common.Version,
 		FindPath(location).AsEnvironmental("PATH"),
 	)
-	for _, entry := range LoadActivationEnvironment(location) {
-		name, _, found := strings.Cut(strings.TrimSpace(entry), "=")
-		if found && rccOwnsActivationVariable(name) {
-			continue
+	if activation {
+		for _, entry := range LoadActivationEnvironment(location) {
+			name, _, found := strings.Cut(strings.TrimSpace(entry), "=")
+			if found && rccOwnsActivationVariable(name) {
+				continue
+			}
+			environment = append(environment, entry)
 		}
-		environment = append(environment, entry)
 	}
 	environment = append(environment, "MAMBA_ROOT_PREFIX="+common.MambaRootPrefix())
 	environment = injectNetworkEnvironment(environment)
@@ -292,7 +298,7 @@ func UvVersion(uv string) string {
 
 func PipVersion(python string) string {
 	environment := CondaExecutionEnvironment(".", nil, true)
-	versionText, _, err := shell.New(environment, ".", python, "-m", "pip", "--version").CaptureOutput()
+	versionText, _, err := shell.New(environment, ".", python, "-B", "-m", "pip", "--version").CaptureOutput()
 	if err != nil {
 		return err.Error()
 	}

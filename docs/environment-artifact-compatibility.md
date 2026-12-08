@@ -44,6 +44,33 @@ producer kernel is not itself a requirement, so an artifact built on (for
 example) Linux `7.1.8` can be acquired by a supported worker on Linux `5.14`
 when its other recorded requirements are satisfied.
 
+Linux library inventory uses each ELF object's own `DT_RPATH` (when it has no
+`DT_RUNPATH`), recorded activation `LD_LIBRARY_PATH`, and `DT_RUNPATH` in loader
+search order. `$ORIGIN` and `${ORIGIN}` in those ELF paths resolve relative to the
+object. Only case-sensitive paths resolving to regular ELF shared objects inside
+the artifact count as internally satisfied; an unrelated matching basename or a
+SONAME without a discoverable file does not. Internal symlinks are supported.
+Wrong-class or wrong-machine ELF candidates are skipped so a later native
+candidate can resolve.
+Selected internal objects must match ELF class, byte order, and machine, and
+provide non-weak GNU symbol versions requested by the importer. A selected
+invalid or incompatible bundled object rejects metadata collection rather than
+claiming that a host library could repair it.
+These structural and version checks do not prove that every required symbol is
+exported. Unversioned ELF imports do not identify their providing library; their
+resolution can also depend on the executable or global loader scope.
+
+Imports without proven internal resolution remain in `os.requiredLibraries`.
+Workers check these names against their independently collected host-library
+inventory; the list can therefore include both legitimate host prerequisites and
+unresolved requirements. It is not a claim that every listed library exists.
+Builder-process `LD_LIBRARY_PATH`, relative or empty search directories, unknown
+loader tokens, external search paths, and ancestor-inherited `DT_RPATH` are not
+proof of internal resolution. The inventory is conservative and does not emulate
+all loader contexts, dynamic `dlopen` calls, symbol interposition, or arbitrary
+application launch settings. Host library checks remain name-based; they do not
+certify each host library's symbol ABI.
+
 Architecture, native-only translation policy, libc family/version, required
 shared libraries, CPU features, filesystem capabilities, Python identity, and
 relocation version remain fail-closed compatibility checks.

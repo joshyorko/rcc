@@ -154,7 +154,7 @@ func (it *Dependency) Index(others []*Dependency) int {
 	return -1
 }
 
-func (it *internalEnvironment) AsEnvironment() *Environment {
+func (it *internalEnvironment) AsEnvironment() (*Environment, error) {
 	result := &Environment{
 		Name:        it.Name,
 		Prefix:      it.Prefix,
@@ -168,10 +168,16 @@ func (it *internalEnvironment) AsEnvironment() *Environment {
 		common.Debug("Using local conda channel from: %v", channel)
 	}
 	pushChannels(result, it.Channels)
-	pushConda(result, it.condaDependencies())
-	pushPip(result, it.pipDependencies())
-	result.pipPromote()
-	return result
+	if err := pushConda(result, it.condaDependencies()); err != nil {
+		return nil, err
+	}
+	if err := pushPip(result, it.pipDependencies()); err != nil {
+		return nil, err
+	}
+	if err := result.pipPromote(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func remove(index int, target []*Dependency) []*Dependency {
@@ -381,7 +387,7 @@ func (it *Environment) FromDependencies(fixed dependencies) (*Environment, bool)
 	if it.ProviderPlan != nil {
 		var same bool
 		result.ProviderPlan, same = freezeProviderPlan(it.ProviderPlan, fixed)
-		return result, same
+		return result, same && declaredDependenciesSatisfied(it, fixed)
 	}
 	same := true
 	for _, dependency := range it.Conda {
@@ -414,7 +420,7 @@ func (it *Environment) FromDependencies(fixed dependencies) (*Environment, bool)
 			Versions:  found.Version,
 		})
 	}
-	return result, same
+	return result, same && declaredDependenciesSatisfied(it, fixed)
 }
 
 func freezeProviderPlan(plan *ProviderPlan, fixed dependencies) (*ProviderPlan, bool) {
@@ -810,21 +816,7 @@ func (it *Environment) ProviderLayerKeys() ([]string, error) {
 func (it *Environment) Diagnostics(target *common.DiagnosticStatus, production bool) {
 	target.Details["cacheable-environment-configuration"] = fmt.Sprintf("%v", it.IsCacheable())
 	if it.ProviderPlan != nil {
-		for _, layer := range it.ProviderPlan.Layers {
-			layerEnv := &Environment{Channels: layer.Channels}
-			for _, raw := range layer.Packages {
-				dep := AsDependency(raw)
-				if dep == nil {
-					continue
-				}
-				if layer.Provider == "pip" || layer.Provider == "uv" {
-					layerEnv.Pip = append(layerEnv.Pip, dep)
-				} else {
-					layerEnv.Conda = append(layerEnv.Conda, dep)
-				}
-			}
-			layerEnv.diagnoseDependencies(target, production)
-		}
+		it.diagnoseProviderDependencies(target, production)
 		return
 	}
 	it.diagnoseDependencies(target, production)
@@ -926,7 +918,7 @@ func CondaYamlFrom(content []byte) (*Environment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return result.AsEnvironment(), nil
+	return result.AsEnvironment()
 }
 
 func pipContent(result []*Dependency, value interface{}) []*Dependency {

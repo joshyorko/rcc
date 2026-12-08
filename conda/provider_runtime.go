@@ -22,10 +22,10 @@ func selectedProviderUV(layer ProviderLayer, prefix string) (string, error) {
 		return providerExecutable(layer)
 	}
 	uv, ok := FindUv(prefix)
-	if !ok || UvVersion(uv) != layer.Version {
-		return "", fmt.Errorf("requires staged uv %s", layer.Version)
+	if ok && UvVersion(uv) == layer.Version {
+		return uv, nil
 	}
-	return uv, nil
+	return providerExecutable(layer)
 }
 
 func providerInputNamed(pattern string, content []byte) (string, error) {
@@ -145,6 +145,10 @@ func runProviderLayer(layer ProviderLayer, index int, key, prefix string, output
 	default:
 		return false, "", fmt.Errorf("unknown provider %q", layer.Provider)
 	}
+	// Even the first interpreter probe can depend on owner activation.
+	if err := activateProviderEnvironment(output, prefix, layer); err != nil {
+		return false, "", fmt.Errorf("provider activation: %w", err)
+	}
 	// The owner can supply Python distributions under a different Conda name,
 	// or as part of the managed interpreter itself.
 	var names []string
@@ -189,6 +193,16 @@ func providerPlanLayers(env *Environment, prefix string, output io.Writer, skip 
 			if pypi {
 				used, python = true, interpreter
 			}
+		}
+		// Fresh owners activate before inventory in runProviderLayer; restore
+		// the same activation before consuming an already installed owner.
+		if i == 0 && i < start {
+			if err := activateProviderEnvironment(output, prefix, layer); err != nil {
+				_, _ = fmt.Fprintf(output, "Provider activation: %v\n", err)
+				return false, true, false, ""
+			}
+		}
+		if i >= start {
 			if recorder != nil && (i+1 < len(keys) || len(env.PostInstall) > 0) {
 				if err := recorder.Record([]byte("rcc-provider-layer-v1:" + keys[i])); err != nil {
 					_, _ = fmt.Fprintln(output, err)

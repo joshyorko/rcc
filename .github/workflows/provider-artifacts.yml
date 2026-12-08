@@ -32,6 +32,8 @@ jobs:
         with:
           name: RCC-Binaries
           path: candidate
+      - name: Check qualification evidence validation
+        run: python -m unittest scripts/test_qualify_provider_artifact.py
       - name: Qualify assembled binary
         shell: bash
         run: |

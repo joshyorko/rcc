@@ -232,6 +232,12 @@ func goldenMasterUvNative(targetFolder, uvBinary, python string) (err error) {
 		CondaExecutionEnvironment(targetFolder, nil, true),
 		"UV_PYTHON_DOWNLOADS=never",
 	)
+	runtimeVersion, _, probeErr := shell.New(environment, ".", python, "-I", "-c", "import platform; print(platform.python_version())").CaptureOutput()
+	fail.On(probeErr != nil, "Failed to inspect uv-native Python runtime, reason: %v", probeErr)
+	runtimeVersion = strings.TrimSpace(runtimeVersion)
+	fail.On(!exactUvVersion.MatchString(runtimeVersion), "Invalid uv-native Python runtime version %q", runtimeVersion)
+	collector = append(collector, &dependency{Name: "python", Version: runtimeVersion, Origin: "uv-runtime"})
+	seen["python"] = runtimeVersion
 	task := shell.New(environment, ".", command...)
 	out, _, err := task.CaptureOutput()
 	fail.On(err != nil, "Failed to list uv-native dependencies, reason: %v", err)
@@ -265,11 +271,24 @@ func LoadWantedDependencies(filename string) dependencies {
 	return result.sorted()
 }
 
-func SideBySideViewOfDependencies(goldenfile, wantedfile string) (err error) {
+func SideBySideViewOfDependencies(goldenfile, wantedfile string, manifest ...string) (err error) {
 	defer fail.Around(&err)
 
 	gold := LoadWantedDependencies(goldenfile)
 	want := LoadWantedDependencies(wantedfile)
+	if len(want) == 0 {
+		requested := wantedfile
+		if len(manifest) > 0 {
+			requested = manifest[0]
+		}
+		if _, identityErr := os.Stat(filepath.Join(filepath.Dir(goldenfile), "identity.yaml")); identityErr == nil || pathlib.IsFile(requested) {
+			env, loadErr := comparisonEnvironment(goldenfile, requested)
+			if loadErr != nil {
+				return loadErr
+			}
+			return showRequestedDependencies(goldenfile, env, gold)
+		}
+	}
 
 	if len(gold) == 0 && len(want) == 0 {
 		return fmt.Errorf("Running against old environment, and no dependencies.yaml.")
