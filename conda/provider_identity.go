@@ -47,7 +47,7 @@ func providerResolutionIdentity(layer ProviderLayer) (string, error) {
 	}
 	if layer.NativeToolPin != nil {
 		fields["nativePin"] = layer.NativeToolPin
-	} else if _, d, _, ok := blobs.ProviderDefaultInfo(tool); ok && layer.ToolLock == nil {
+	} else if v, d, _, ok := blobs.ProviderDefaultInfo(tool); ok && layer.ToolLock == nil && strings.TrimPrefix(v, "v") == layer.Version {
 		fields["embeddedDefault"] = d
 	}
 	files := map[string]string{"ca": common.CaBundleFile()}

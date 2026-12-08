@@ -3,9 +3,11 @@
 package environmentlifecycle
 
 import (
+	"bytes"
 	"context"
 	"debug/elf"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,10 +59,13 @@ func platformCompatibilityRequirements(root string, platform environmentartifact
 }
 
 func linuxNativeRequirements(root string) ([]string, string, error) {
-	activation := []string{}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	recordedLibraryPath := []string{}
 	for _, entry := range conda.LoadActivationEnvironment(root) {
 		if name, value, found := strings.Cut(entry, "="); found && name == "LD_LIBRARY_PATH" {
-			activation = filepath.SplitList(value)
+			recordedLibraryPath = splitLinuxLDLibraryPath(value)
 		}
 	}
 	var candidates []string
@@ -82,13 +87,13 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 		if err != nil {
 			continue
 		}
-		imports, importErr := file.ImportedLibraries()
+		imports, importErr := linuxELFDynamicStrings(file, elf.DT_NEEDED)
 		if importErr != nil {
 			_ = file.Close()
 			return nil, "", fmt.Errorf("inspect ELF imports %s: %w", path, importErr)
 		}
 		for _, library := range imports {
-			bundled, resolveErr := linuxBundledLibrary(root, path, file, library, activation)
+			bundled, resolveErr := linuxBundledLibrary(root, path, file, library, recordedLibraryPath)
 			if resolveErr != nil {
 				_ = file.Close()
 				return nil, "", resolveErr
@@ -111,20 +116,103 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 	return canonicalStrings(required), maximumGLIBC, nil
 }
 
-// linuxBundledLibrary only proves resolution from artifact-owned paths. Unknown
-// working directories, loader tokens, host search paths and inherited process
-// state remain external requirements under the existing name-based contract.
-func linuxBundledLibrary(root, path string, importer *elf.File, library string, activation []string) (bool, error) {
+func linuxELFDynamicStrings(file *elf.File, tag elf.DynTag) ([]string, error) {
+	values, err := file.DynString(tag)
+	if err == nil {
+		return values, nil
+	}
+	var dynamicProg *elf.Prog
+	for _, prog := range file.Progs {
+		if prog.Type == elf.PT_DYNAMIC {
+			dynamicProg = prog
+			break
+		}
+	}
+	if dynamicProg == nil {
+		return nil, err
+	}
+	raw, readErr := io.ReadAll(dynamicProg.Open())
+	if readErr != nil {
+		return nil, err
+	}
+	entrySize := 16
+	if file.Class == elf.ELFCLASS32 {
+		entrySize = 8
+	}
+	var strtabAddr, strtabSize uint64
+	var offsets []uint64
+	for pos := 0; pos+entrySize <= len(raw); pos += entrySize {
+		var entryTag int64
+		var entryVal uint64
+		if file.Class == elf.ELFCLASS32 {
+			entryTag = int64(int32(file.ByteOrder.Uint32(raw[pos : pos+4])))
+			entryVal = uint64(file.ByteOrder.Uint32(raw[pos+4 : pos+8]))
+		} else {
+			entryTag = int64(file.ByteOrder.Uint64(raw[pos : pos+8]))
+			entryVal = file.ByteOrder.Uint64(raw[pos+8 : pos+16])
+		}
+		switch elf.DynTag(entryTag) {
+		case elf.DT_NULL:
+			pos = len(raw)
+		case elf.DT_STRTAB:
+			strtabAddr = entryVal
+		case elf.DT_STRSZ:
+			strtabSize = entryVal
+		case tag:
+			offsets = append(offsets, entryVal)
+		}
+	}
+	if len(offsets) == 0 {
+		return nil, nil
+	}
+	if strtabSize == 0 {
+		return nil, err
+	}
+	var strtab []byte
+	for _, prog := range file.Progs {
+		if prog.Type != elf.PT_LOAD || strtabAddr < prog.Vaddr || strtabAddr+strtabSize > prog.Vaddr+prog.Filesz {
+			continue
+		}
+		buf := make([]byte, strtabSize)
+		if _, readAtErr := prog.ReadAt(buf, int64(strtabAddr-prog.Vaddr)); readAtErr != nil {
+			return nil, err
+		}
+		strtab = buf
+		break
+	}
+	if strtab == nil {
+		return nil, err
+	}
+	result := make([]string, 0, len(offsets))
+	for _, offset := range offsets {
+		if offset >= uint64(len(strtab)) {
+			return nil, err
+		}
+		tail := strtab[offset:]
+		end := bytes.IndexByte(tail, 0)
+		if end < 0 {
+			return nil, err
+		}
+		result = append(result, string(tail[:end]))
+	}
+	return result, nil
+}
+
+func linuxBundledLibrary(root, path string, importer *elf.File, library string, recordedLibraryPath []string) (bool, error) {
 	var paths []string
 	direct := strings.Contains(library, "/")
 	if direct {
 		paths = []string{library}
 	} else {
+		originDir := filepath.Dir(path)
+		if resolvedPath, err := filepath.EvalSymlinks(path); err == nil && linuxPathWithin(root, resolvedPath) {
+			originDir = filepath.Dir(resolvedPath)
+		}
 		expand := func(values []string) []string {
 			var result []string
 			for _, value := range values {
 				for _, directory := range filepath.SplitList(value) {
-					directory = linuxOriginPattern.ReplaceAllStringFunc(directory, func(string) string { return filepath.Dir(path) })
+					directory = linuxOriginPattern.ReplaceAllStringFunc(directory, func(string) string { return originDir })
 					result = append(result, directory)
 				}
 				if value == "" {
@@ -133,20 +221,18 @@ func linuxBundledLibrary(root, path string, importer *elf.File, library string, 
 			}
 			return result
 		}
-		runpath, err := importer.DynString(elf.DT_RUNPATH)
+		runpath, err := linuxELFDynamicStrings(importer, elf.DT_RUNPATH)
 		if err != nil {
 			return false, err
 		}
 		if len(runpath) == 0 {
-			rpath, err := importer.DynString(elf.DT_RPATH)
+			rpath, err := linuxELFDynamicStrings(importer, elf.DT_RPATH)
 			if err != nil {
 				return false, err
 			}
 			paths = append(paths, expand(rpath)...)
 		}
-		// Only the recorded activation is portable evidence. Ambient builder
-		// variables and executable-relative tokens in LD_LIBRARY_PATH are not.
-		paths = append(paths, activation...)
+		paths = append(paths, recordedLibraryPath...)
 		paths = append(paths, expand(runpath)...)
 	}
 	for _, search := range paths {
@@ -157,13 +243,29 @@ func linuxBundledLibrary(root, path string, importer *elf.File, library string, 
 		}
 		candidate := search
 		if !direct {
-			candidate = filepath.Join(search, library)
-		}
-		if !filepath.IsAbs(candidate) || !linuxPathWithin(root, candidate) {
-			return false, nil
+			candidate = strings.TrimRight(search, "/") + "/" + library
 		}
 		info, err := os.Stat(candidate)
 		if os.IsNotExist(err) {
+			if direct {
+				if !linuxPathWithin(root, filepath.Clean(candidate)) {
+					return false, nil
+				}
+				continue
+			}
+			resolvedSearch, searchErr := filepath.EvalSymlinks(search)
+			if searchErr == nil {
+				if !linuxPathWithin(root, resolvedSearch) {
+					return false, nil
+				}
+				continue
+			}
+			if !os.IsNotExist(searchErr) {
+				return false, searchErr
+			}
+			if !linuxPathWithin(root, filepath.Clean(search)) {
+				return false, nil
+			}
 			continue
 		}
 		if err != nil {
@@ -197,6 +299,22 @@ func linuxBundledLibrary(root, path string, importer *elf.File, library string, 
 		return true, nil
 	}
 	return false, nil
+}
+
+func splitLinuxLDLibraryPath(value string) []string {
+	if value == "" {
+		return nil
+	}
+	var result []string
+	start := 0
+	for i := 0; i < len(value); i++ {
+		if value[i] == ':' || value[i] == ';' {
+			result = append(result, value[start:i])
+			start = i + 1
+		}
+	}
+	result = append(result, value[start:])
+	return result
 }
 
 func linuxPathWithin(root, path string) bool {

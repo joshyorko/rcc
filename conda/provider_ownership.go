@@ -118,7 +118,7 @@ func verifyProviderOwnership(root string, before map[string]providerFile, instal
 			return nil, fmt.Errorf("new symlink escapes prefix: %s", path)
 		}
 	}
-	owned, err := existingProviderPackages(root, before, installRoots)
+	owned, err := existingPythonDistributionOwners(root, before, installRoots)
 	if err != nil {
 		return nil, err
 	}
@@ -281,9 +281,7 @@ func isInstalledMetadata(path string, roots map[string]bool) bool {
 	return strings.HasSuffix(name, ".dist-info") || strings.HasSuffix(name, ".egg-info")
 }
 
-func existingProviderPackages(root string, before map[string]providerFile, installRoots map[string]bool) (map[string]bool, error) {
-	// Conda names are a separate namespace. Distribution metadata identifies
-	// Python owners; the full-prefix snapshot protects every preexisting file.
+func existingPythonDistributionOwners(root string, before map[string]providerFile, installRoots map[string]bool) (map[string]bool, error) {
 	owned := map[string]bool{}
 	for _, path := range sortedProviderPaths(before) {
 		if !isInstalledMetadata(path, installRoots) {
@@ -301,7 +299,7 @@ func existingProviderPackages(root string, before map[string]providerFile, insta
 }
 
 func checkProviderCollisions(root string, packages []string, before map[string]providerFile, installRoots map[string]bool) error {
-	owned, err := existingProviderPackages(root, before, installRoots)
+	owned, err := existingPythonDistributionOwners(root, before, installRoots)
 	if err != nil {
 		return err
 	}

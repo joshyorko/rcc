@@ -2,12 +2,11 @@ package conda
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
 
-// Diagnostics must not claim satisfaction for version syntaxes they cannot
-// interpret. Installers remain the authority for solving full MatchSpec/PEP 440.
 var diagnosticRelease = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*$`)
 var diagnosticConstraint = regexp.MustCompile(`^(===|==|!=|>=|<=|~=|>|<|=)?(.+)$`)
 
@@ -87,10 +86,25 @@ func (it *diagnosticInterval) empty() bool {
 			}
 		}
 	}
-	for _, excluded := range it.excludedPrefixes {
-		lower := compareReleases(it.lower.version, excluded.lower.version)
-		upper := compareReleases(it.upper.version, excluded.upper.version)
-		if lower >= 0 && (upper < 0 || upper == 0 && !it.upper.inclusive) {
+	if len(it.excludedPrefixes) > 0 {
+		sorted := append([]diagnosticInterval(nil), it.excludedPrefixes...)
+		sort.Slice(sorted, func(i, j int) bool {
+			return compareReleases(sorted[i].lower.version, sorted[j].lower.version) < 0
+		})
+		covered := it.lower.version
+		coveredOpen := !it.lower.inclusive
+		for _, excluded := range sorted {
+			cmpLower := compareReleases(excluded.lower.version, covered)
+			if cmpLower > 0 {
+				break
+			}
+			if compareReleases(excluded.upper.version, covered) > 0 {
+				covered = excluded.upper.version
+				coveredOpen = false
+			}
+		}
+		cmpUpper := compareReleases(covered, it.upper.version)
+		if cmpUpper > 0 || cmpUpper == 0 && (!it.upper.inclusive || coveredOpen) {
 			return true
 		}
 	}
@@ -132,9 +146,13 @@ func addDiagnosticConstraints(interval *diagnosticInterval, constraint string, p
 		if len(parts) != 3 {
 			return false
 		}
-		operator, text := parts[1], parts[2]
-		prefix := strings.HasSuffix(text, ".*") || !pypi && operator == "="
-		if prefix && strings.HasSuffix(text, ".*") {
+		operator, text := parts[1], strings.TrimSpace(parts[2])
+		hasWildcard := strings.HasSuffix(text, ".*")
+		if hasWildcard && operator == "~=" {
+			return false
+		}
+		prefix := hasWildcard || (!pypi && (operator == "=" || operator == ""))
+		if hasWildcard {
 			text = strings.TrimSuffix(text, ".*")
 		}
 		version, ok := releaseNumbers(text)
@@ -165,9 +183,12 @@ func addDiagnosticConstraints(interval *diagnosticInterval, constraint string, p
 			return false
 		}
 		switch operator {
-		case "", "=", "==", "===":
+		case "", "=", "==":
 			interval.addLower(version, true)
 			interval.addUpper(version, true)
+		case "===":
+			// Arbitrary string equality cannot be reduced to numeric range equality.
+			return false
 		case "!=":
 			interval.excludes = append(interval.excludes, version)
 		case ">=":
@@ -189,18 +210,35 @@ func diagnosticSatisfaction(constraint, version string, pypi bool) (bool, bool) 
 	if constraint == "" {
 		return true, true
 	}
-	// Arbitrary exact versions can be checked without guessing their ordering.
-	if strings.HasPrefix(constraint, "===") {
-		return strings.TrimPrefix(constraint, "===") == version, true
+	clauses := strings.Split(constraint, ",")
+	if len(clauses) == 1 {
+		c := strings.TrimSpace(clauses[0])
+		if strings.HasPrefix(c, "===") {
+			return strings.TrimPrefix(c, "===") == version, true
+		}
+		if c == "=="+version || c == "="+version {
+			return true, true
+		}
+		if c == "!="+version {
+			return false, true
+		}
 	}
-	if constraint == "=="+version || constraint == "="+version {
+	var numericClauses []string
+	for _, rawClause := range clauses {
+		c := strings.TrimSpace(rawClause)
+		if strings.HasPrefix(c, "===") {
+			if strings.TrimPrefix(c, "===") != version {
+				return false, true
+			}
+			continue
+		}
+		numericClauses = append(numericClauses, c)
+	}
+	if len(numericClauses) == 0 {
 		return true, true
 	}
-	if constraint == "!="+version {
-		return false, true
-	}
 	var interval diagnosticInterval
-	if !addDiagnosticConstraints(&interval, constraint, pypi) {
+	if !addDiagnosticConstraints(&interval, strings.Join(numericClauses, ","), pypi) {
 		return false, false
 	}
 	installed, ok := releaseNumbers(version)

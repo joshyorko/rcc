@@ -80,3 +80,15 @@ func TestProviderUVLockPinValidation(t *testing.T) {
 		t.Fatal("single-target lock accepted on a different platform")
 	}
 }
+
+func TestProviderLayerPinStatusMarksNonDefaultBareVersions(t *testing.T) {
+	if got := providerLayerPinStatus(ProviderLayer{Provider: "uv-runtime", Version: "0.9.26"}); got != "release default" {
+		t.Fatalf("default uv-runtime status = %q", got)
+	}
+	if got := providerLayerPinStatus(ProviderLayer{Provider: "uv-runtime", Version: "0.13.13"}); !strings.Contains(got, "operator pin") {
+		t.Fatalf("non-default bare uv-runtime status = %q", got)
+	}
+	if got := providerLayerPinStatus(ProviderLayer{Provider: "uv", Version: "0.9.18"}); !strings.Contains(got, "operator pin") {
+		t.Fatalf("non-default bare uv status = %q", got)
+	}
+}

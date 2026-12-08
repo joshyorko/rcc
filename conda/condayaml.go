@@ -142,6 +142,12 @@ func (it *Dependency) ChooseSpecific(right *Dependency) (*Dependency, error) {
 	if it.ExactlySame(right) {
 		return it, nil
 	}
+	if it.Versions != "" && it.Versions == right.Versions && (it.Qualifier == "=" && right.Qualifier == "==" || it.Qualifier == "==" && right.Qualifier == "=") {
+		if right.Qualifier == "==" {
+			return right, nil
+		}
+		return it, nil
+	}
 	return nil, fmt.Errorf("Wont choose between dependencies: %v vs. %v", it.Original, right.Original)
 }
 
@@ -340,7 +346,9 @@ func addProviderInventory(plan *ProviderPlan, fixed dependencies, owners map[str
 			continue
 		}
 		name := strings.ToLower(dep.Name)
-		pypiNames[providerPackageName(name)] = true
+		if owners == nil || owners[providerPackageName(name)] == 0 {
+			pypiNames[providerPackageName(name)] = true
+		}
 		if condaNames[name] {
 			continue
 		}

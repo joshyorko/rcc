@@ -122,6 +122,9 @@ func ExecutionEnvironmentListing(wantedfile, label string, searchPath pathlib.Pa
 	goldenfile := conda.GoldenMasterFilename(label)
 	err := conda.SideBySideViewOfDependencies(goldenfile, wantedfile, manifest...)
 	if err != nil {
+		if pathlib.IsFile(goldenfile) {
+			common.Log("Dependency comparison failed: %v", err)
+		}
 		pip, ok := searchPath.Which("pip", conda.FileExtensions)
 		if !ok {
 			return false

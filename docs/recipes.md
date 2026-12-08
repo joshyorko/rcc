@@ -12,8 +12,10 @@ robot runs.
 Without a snapshot, RCC reads the environment's effective identity (including selected
 development dependencies and ordered providers), falling back to its manifest for older
 environments. It reports requested constraints, missing requirements and transitive
-packages separately. Installed provider labels use recorded ownership; absent evidence is
-shown as unknown. Unsupported version ordering is shown as `Unknown`, never as satisfied.
+packages separately. Legacy listings infer `micromamba` or `pip` from inventory origin,
+layered non-PyPI entries attribute to the first provider, and layered PyPI entries use
+recorded ownership (`unknown` when absent). Unsupported version ordering is shown as
+`Unknown`, never as satisfied.
 
 ### Why is this important?
 

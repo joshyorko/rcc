@@ -316,3 +316,115 @@ func TestLegacyNormalizationReportsContradictoryRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestDependencyComparisonEnvironmentMarkers(t *testing.T) {
+	otherOS := "win32"
+	if runtime.GOOS == "windows" {
+		otherOS = "linux"
+	}
+	thisOS := runtime.GOOS
+	if runtime.GOOS == "windows" {
+		thisOS = "win32"
+	}
+	env := &Environment{
+		Conda: []*Dependency{AsDependency("python=3.12")},
+		Pip: []*Dependency{
+			AsDependency(fmt.Sprintf(`otherpkg==1.0; sys_platform == "%s"`, otherOS)),
+			AsDependency(fmt.Sprintf(`thispkg==2.0; sys_platform == "%s"`, thisOS)),
+		},
+	}
+	gold := dependencies{
+		{Name: "python", Version: "3.12.9", Origin: "conda-forge"},
+		{Name: "thispkg", Version: "2.0", Origin: "pypi"},
+	}
+	rows := comparisonRows(env, gold, nil)
+	byName := map[string]dependencyComparison{}
+	for _, row := range rows {
+		byName[row.name] = row
+	}
+	if got := byName["otherpkg"].status; got != "Skipped" {
+		t.Fatalf("inapplicable marker status = %q, want Skipped", got)
+	}
+	if got := byName["thispkg"].status; got != "Satisfied" {
+		t.Fatalf("applicable marker status = %q, want Satisfied", got)
+	}
+	if !declaredDependenciesSatisfied(env, gold) {
+		t.Fatal("inapplicable platform marker caused declaredDependenciesSatisfied to fail")
+	}
+}
+
+func TestReviewFixesComparisonConstraintsAndLegacyCompat(t *testing.T) {
+	// Adjacent excluded prefixes cover full interval -> Conflict.
+	adjEnv := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{
+		{Provider: "rattler", Packages: []string{"python==3.12.9"}},
+		{Provider: "uv", Packages: []string{"demo>=1,<3,!=1.*,!=2.*"}},
+	}}}
+	rows := comparisonRows(adjEnv, dependencies{{Name: "python", Version: "3.12.9", Origin: "conda-forge"}}, nil)
+	for _, row := range rows {
+		if row.name == "demo" && row.status != "Conflict" {
+			t.Fatalf("adjacent excluded prefixes status = %q, want Conflict", row.status)
+		}
+	}
+	// Clause-level ===, clause whitespace, ~=.*, Conda space spec.
+	for _, tc := range []struct {
+		constraint, version    string
+		pypi, satisfied, known bool
+	}{
+		{">= 2.0, < 3.0", "2.31.0", true, true, true},
+		{"===1.0,>=1.0", "1.0", true, true, true},
+		{">=1.0,===1.0", "1.0.0", true, false, true},
+		{"~=1.2.*", "1.5", true, false, false},
+		{"3.12", "3.12.9", false, true, true},
+	} {
+		sat, known := diagnosticSatisfaction(tc.constraint, tc.version, tc.pypi)
+		if sat != tc.satisfied || known != tc.known {
+			t.Errorf("%q vs %q (pypi=%v): got (%v,%v), want (%v,%v)", tc.constraint, tc.version, tc.pypi, sat, known, tc.satisfied, tc.known)
+		}
+	}
+	// Native-only Conda namesake must not satisfy missing PyPI request when owners map is present.
+	nsEnv := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{
+		{Provider: "rattler", Packages: []string{"tzdata==2024.1"}},
+		{Provider: "uv", Packages: []string{"tzdata==2024.1"}},
+	}}}
+	nsGold := dependencies{{Name: "tzdata", Version: "2024.1", Origin: "conda-forge"}}
+	for _, row := range comparisonRows(nsEnv, nsGold, map[string]int{}) {
+		if row.provider == "uv[1]" && row.status != "Missing" {
+			t.Fatalf("native Conda namesake satisfied PyPI request: %#v", row)
+		}
+	}
+	// Legacy package.yaml with same version in conda-forge (=) and pypi (==) stays compatible.
+	if _, err := ReadPackageCondaYamlFromContents([]byte("dependencies:\n  conda-forge: [requests=2.32.5]\n  pypi: [requests=2.32.5]\n"), "package.yaml", false); err != nil {
+		t.Fatalf("compatible cross-source pin rejected: %v", err)
+	}
+	// Channel-qualified Conda spec matches installed Conda package.
+	chEnv := &Environment{Conda: []*Dependency{AsDependency("conda-forge::numpy=1.26.4")}}
+	for _, row := range comparisonRows(chEnv, dependencies{{Name: "numpy", Version: "1.26.4", Origin: "conda-forge"}}, nil) {
+		if row.name == "numpy" && row.status != "Satisfied" {
+			t.Fatalf("channel-qualified Conda request status = %q, want Satisfied", row.status)
+		}
+	}
+	// FromDependencies does not fail on Unknown (non-numeric) version or pre-PR uv-runtime snapshot lacking python.
+	localEnv := &Environment{Conda: []*Dependency{AsDependency("python=3.10.12=hd12c33a_0_cpython")}}
+	if _, ok := localEnv.FromDependencies(dependencies{{Name: "python", Version: "3.10.12", Origin: "conda-forge"}}); !ok {
+		t.Fatal("FromDependencies rejected matching build-string pin")
+	}
+	uvEnv := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{
+		{Provider: "uv-runtime", Packages: []string{"python=3.12.9"}},
+		{Provider: "uv", Packages: []string{"demo==1.0"}},
+	}}}
+	if _, ok := uvEnv.FromDependencies(dependencies{{Name: "demo", Version: "1.0", Origin: "pypi"}}); !ok {
+		t.Fatal("FromDependencies rejected pre-PR uv-runtime snapshot lacking python entry")
+	}
+	// Empty dependencies.yaml ([]) preserves legacy snapshot behavior.
+	dir := t.TempDir()
+	golden := writeComparisonFixture(t, dir, "golden-ee.yaml", "- name: python\n  version: 3.12.9\n  origin: conda-forge\n")
+	emptySnap := writeComparisonFixture(t, dir, "dependencies.yaml", "[]\n")
+	if _, err := comparisonOutput(t, golden, emptySnap); err != nil {
+		t.Fatalf("empty dependencies.yaml failed: %v", err)
+	}
+	// Recorded identity.yaml tolerates ambient resolution-policy drift.
+	writeComparisonFixture(t, dir, "identity.yaml", "dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n  - provider: rattler\n    resolution-policy: stale-policy-digest\n    channels: [conda-forge]\n    packages: [python==3.12.9]\n")
+	if _, err := comparisonOutput(t, golden, filepath.Join(dir, "missing.yaml")); err != nil {
+		t.Fatalf("identity.yaml with stale resolution-policy failed: %v", err)
+	}
+}

@@ -114,9 +114,7 @@ func Activate(sink io.Writer, targetFolder string) error {
 }
 
 func activateWithMicromamba(sink io.Writer, targetFolder, micromamba string) error {
-	// Recapture from a clean baseline: replaying the previous diff here
-	// makes unchanged provider variables disappear from the next diff.
-	environment := condaExecutionEnvironment(targetFolder, nil, true, false)
+	environment := condaExecutionEnvironmentWithoutActivation(targetFolder)
 	capture := func(command ...string) (string, int, error) {
 		return shell.New(environment, ".", command...).CaptureOutput()
 	}
@@ -154,7 +152,6 @@ func activateWithMicromamba(sink io.Writer, targetFolder, micromamba string) err
 		return err
 	}
 	difference := diffStringMaps(before, after)
-	// Retain the source prefix for rebasing provider-owned paths after Artifact relocation.
 	difference["CONDA_PREFIX"] = targetFolder
 	body, err := json.MarshalIndent(difference, "", "  ")
 	if err != nil {
@@ -194,25 +191,35 @@ func LoadActivationEnvironment(targetFolder string) []string {
 	return result
 }
 
-// Replace complete prefix paths, preserving similarly named paths and literals.
 func rebaseActivationValue(value, source, target string) string {
+	if source == "" || source == target {
+		return value
+	}
 	var result strings.Builder
+	pos := 0
 	for {
-		at := strings.Index(value, source)
-		if at < 0 {
-			result.WriteString(value)
+		offset := strings.Index(value[pos:], source)
+		if offset < 0 {
+			result.WriteString(value[pos:])
 			return result.String()
 		}
+		at := pos + offset
 		end := at + len(source)
-		before := at == 0 || strings.ContainsRune("=;:\t\r\n \"'", rune(value[at-1]))
-		after := end == len(value) || strings.ContainsRune("/\\;:\t\r\n \"'", rune(value[end]))
-		result.WriteString(value[:at])
+		before := at == 0 || strings.ContainsRune("=;:\t\r\n \"',", rune(value[at-1]))
+		if !before && at >= 2 && value[at-2] == '-' && (value[at-1] == 'I' || value[at-1] == 'L' || value[at-1] == 'F') {
+			before = at == 2 || strings.ContainsRune("=;:\t\r\n \"',", rune(value[at-3]))
+		}
+		if !before && at >= len("file://") && strings.EqualFold(value[at-len("file://"):at], "file://") {
+			before = true
+		}
+		after := end == len(value) || strings.ContainsRune("/\\;:\t\r\n \"',", rune(value[end]))
+		result.WriteString(value[pos:at])
 		if before && after {
 			result.WriteString(target)
 		} else {
 			result.WriteString(source)
 		}
-		value = value[end:]
+		pos = end
 	}
 }
 
@@ -230,9 +237,7 @@ func activateProviderEnvironment(output io.Writer, prefix string, owner Provider
 	if owner.Provider != "rattler" {
 		return activateWithMicromamba(output, prefix, binary)
 	}
-	// Rattler returns the complete activation additions without inheriting a
-	// previously captured activation file.
-	environment := condaExecutionEnvironment(prefix, nil, true, false)
+	environment := condaExecutionEnvironmentWithoutActivation(prefix)
 	out, _, err := shell.New(environment, ".", binary, "activate", prefix).CaptureOutput()
 	if err != nil {
 		return err

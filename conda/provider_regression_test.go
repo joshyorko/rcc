@@ -78,7 +78,6 @@ func TestActivationPathsFollowConsumerPrefix(t *testing.T) {
 	}
 }
 
-// Same-layer requests are resolved by pip/uv; they do not own files yet.
 func TestProviderRepeatedRequirements(t *testing.T) {
 	root := t.TempDir()
 	for _, tc := range []struct {
@@ -134,5 +133,24 @@ func TestUVRuntimeActivationRequiresNativePrefix(t *testing.T) {
 		if strings.Contains(string(content), "must-not-run-micromamba") {
 			t.Fatalf("managed prefix invoked Conda activation: %s", content)
 		}
+	}
+}
+
+func TestRebaseActivationValueHandlesFlagsURIsAndContiguousMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, source, target, want string
+	}{
+		{"nested duplicate", "/opt/env/opt/env/bin", "/opt/env", "/new/home", "/new/home/opt/env/bin"},
+		{"non-delimited contiguous", "foo/a/b/a/b", "/a/b", "/new/home", "foo/a/b/a/b"},
+		{"similarly named prefix", "/p/env-other/lib", "/p/env", "/c/env", "/p/env-other/lib"},
+		{"comma list", "/p/env/a,/p/env/b", "/p/env", "/c/env", "/c/env/a,/c/env/b"},
+		{"compiler flags", "-Wl,-rpath,/p/env/lib -L/p/env/lib -I/p/env/include", "/p/env", "/c/env", "-Wl,-rpath,/c/env/lib -L/c/env/lib -I/c/env/include"},
+		{"file URI", "file:///p/env/wheels", "/p/env", "/c/env", "file:///c/env/wheels"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rebaseActivationValue(tc.value, tc.source, tc.target); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

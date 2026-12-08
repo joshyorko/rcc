@@ -279,7 +279,7 @@ func (it *robot) VerifyCondaDependencies() bool {
 	}
 	condaEnv, err := conda.ReadPackageCondaYaml(it.CondaConfigFile(), false)
 	if err != nil {
-		return true
+		return false
 	}
 	ideal, ok := condaEnv.FromDependencies(dependencies)
 	if !ok {

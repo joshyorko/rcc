@@ -16,11 +16,12 @@ from profile_package_providers import sha
 
 
 def publish_input(source):
-    source = source.resolve(strict=True)
-    if source.name not in ('robot.yaml', 'package.yaml'):
+    name = source.name
+    if name not in ('robot.yaml', 'package.yaml'):
         raise RuntimeError('qualification requires package.yaml or robot.yaml with its environment configs')
-    # Keep Robot's relative environmentConfigs and post-install inputs in place.
-    return ['--robot' if source.name == 'robot.yaml' else '--environment', str(source)]
+    source.resolve(strict=True)
+    staged = source.parent.resolve(strict=True) / name
+    return ['--robot' if name == 'robot.yaml' else '--environment', str(staged)]
 
 
 def evidence(output, phase, expected):
@@ -28,7 +29,7 @@ def evidence(output, phase, expected):
         value = json.loads(output)
     except (ValueError, TypeError) as error:
         raise RuntimeError(f'{phase}: missing JSON evidence') from error
-    if not isinstance(value, dict) or value.get('skipped') or value.get('skipReason'):
+    if not isinstance(value, dict) or value.get('skipped') or value.get('skipReason') or value.get('status') == 'skipped':
         raise RuntimeError(f'{phase}: unexpected or skipped evidence: {value}')
     for key, wanted in expected.items():
         if key not in value or type(value[key]) is not type(wanted) or value[key] != wanted:
@@ -36,17 +37,20 @@ def evidence(output, phase, expected):
     return value
 
 
-def acquire_evidence(output, digest):
+def acquire_evidence(output, digest, *, cold=False):
     value = evidence(output, 'acquire', {'artifactDigest': digest, 'trustAttachmentsConsumed': True})
     for key in ('path', 'materializationId', 'trustCarrierPath', 'cacheHit'):
         if not isinstance(value.get(key), str) or not value[key]:
             raise RuntimeError(f'acquire: missing {key}')
+    if cold and value['cacheHit'] == 'local-materialization':
+        raise RuntimeError(f"acquire: expected cold acquisition, got warm cacheHit={value['cacheHit']!r}")
     return value
 
 
 def consumer_prefix(receipt, consumer):
     prefix = Path(receipt['path']).resolve(strict=True)
-    if not prefix.is_relative_to(consumer.resolve(strict=True)):
+    consumer_root = consumer.resolve(strict=True)
+    if prefix == consumer_root or not prefix.is_relative_to(consumer_root):
         raise RuntimeError(f'acquire: resolved prefix escapes consumer home: {prefix}')
     return prefix
 
@@ -127,7 +131,7 @@ def main():
         denial = run(consumer_bin, rejected, conenv, expected=None)
         if 'metadata-invalid' not in denial.stderr:
             raise RuntimeError(f'expected a metadata authority rejection: {denial.stderr}')
-        receipt = acquire_evidence(run(consumer_bin, acquire_args, conenv).stdout, digest)
+        receipt = acquire_evidence(run(consumer_bin, acquire_args, conenv).stdout, digest, cold=True)
         consumer_prefix(receipt, consumer)
         trust = receipt['trustCarrierPath']
         marker = root / 'executed'

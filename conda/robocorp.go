@@ -158,6 +158,10 @@ func CondaExecutionEnvironment(location string, inject []string, full bool) []st
 	return condaExecutionEnvironment(location, inject, full, true)
 }
 
+func condaExecutionEnvironmentWithoutActivation(location string) []string {
+	return condaExecutionEnvironment(location, nil, true, false)
+}
+
 func condaExecutionEnvironment(location string, inject []string, full, activation bool) []string {
 	environment := make([]string, 0, 100)
 	if full {
@@ -287,7 +291,11 @@ search:
 }
 
 func UvVersion(uv string) string {
-	environment := CondaExecutionEnvironment(".", nil, true)
+	return uvVersionInPrefix(".", uv)
+}
+
+func uvVersionInPrefix(prefix, uv string) string {
+	environment := CondaExecutionEnvironment(prefix, nil, true)
 	versionText, _, err := shell.New(environment, ".", uv, "--version").CaptureOutput()
 	if err != nil {
 		return err.Error()
@@ -297,7 +305,11 @@ func UvVersion(uv string) string {
 }
 
 func PipVersion(python string) string {
-	environment := CondaExecutionEnvironment(".", nil, true)
+	return pipVersionInPrefix(".", python)
+}
+
+func pipVersionInPrefix(prefix, python string) string {
+	environment := CondaExecutionEnvironment(prefix, nil, true)
 	versionText, _, err := shell.New(environment, ".", python, "-B", "-m", "pip", "--version").CaptureOutput()
 	if err != nil {
 		return err.Error()

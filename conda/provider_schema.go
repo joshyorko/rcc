@@ -2,10 +2,11 @@ package conda
 
 import (
 	"fmt"
-	"github.com/joshyorko/rcc/blobs"
+	"os"
 	"regexp"
 	"strings"
 
+	"github.com/joshyorko/rcc/blobs"
 	"gopkg.in/yaml.v2"
 )
 
@@ -20,6 +21,21 @@ type providerManifest struct {
 // Both legacy decoders require a container for dependencies. The scalar is
 // deliberately part of every canonical serialization, including identity.yaml.
 func explicitProviderEnvironment(content []byte, actions, dev bool) (*Environment, bool, error) {
+	return parseExplicitProviderEnvironment(content, actions, dev, true)
+}
+
+func readRecordedProviderIdentity(filename string) (*Environment, error) {
+	content, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, err
+	}
+	if env, explicit, err := parseExplicitProviderEnvironment(content, false, false, false); explicit {
+		return env, err
+	}
+	return ReadPackageCondaYamlFromContents(content, filename, false)
+}
+
+func parseExplicitProviderEnvironment(content []byte, actions, dev, verifyPolicy bool) (*Environment, bool, error) {
 	var root map[string]interface{}
 	if err := yaml.Unmarshal(content, &root); err != nil {
 		return nil, false, nil
@@ -78,15 +94,17 @@ func explicitProviderEnvironment(content []byte, actions, dev bool) (*Environmen
 		scripts = post.Actions
 	}
 	plan := spec.plan()
-	for i, layer := range plan.Layers {
-		key, err := providerResolutionIdentity(layer)
-		if err != nil {
-			return nil, true, err
+	if verifyPolicy {
+		for i, layer := range plan.Layers {
+			key, err := providerResolutionIdentity(layer)
+			if err != nil {
+				return nil, true, err
+			}
+			if layer.Policy != "" && layer.Policy != key {
+				return nil, true, fmt.Errorf("provider layer %d resolution policy differs from its blueprint", i)
+			}
+			plan.Layers[i].Policy = key
 		}
-		if layer.Policy != "" && layer.Policy != key {
-			return nil, true, fmt.Errorf("provider layer %d resolution policy differs from its blueprint", i)
-		}
-		plan.Layers[i].Policy = key
 	}
 	return &Environment{ProviderPlan: plan, PostInstall: scripts}, true, nil
 }
@@ -194,6 +212,18 @@ func providerPlanFrom(p *ProviderPlan) *providerPlanYaml {
 	return out
 }
 
+var defaultProviderPins = map[string]string{
+	"micromamba": "2.10.0",
+	"rattler":    "0.1.0",
+	"uv-runtime": "0.9.26",
+	"uv":         "0.9.26",
+	"pip":        "25.0.1",
+}
+
+func defaultProviderPin(provider string) string {
+	return defaultProviderPins[provider]
+}
+
 func (p *providerPlanYaml) validate() error {
 	if p.SchemaVersion != 1 {
 		return fmt.Errorf("unsupported package provider schema version %d", p.SchemaVersion)
@@ -213,7 +243,6 @@ func (p *providerPlanYaml) validate() error {
 		if provider != l.Provider {
 			return fmt.Errorf("invalid provider name")
 		}
-		pins := map[string]string{"micromamba": "2.10.0", "rattler": "0.1.0", "uv-runtime": "0.9.26", "uv": "0.9.26", "pip": "25.0.1"}
 		if provider == "uv" && l.ToolLock == nil && p.Layers[0].Provider == "uv-runtime" {
 			l.ToolLock = p.Layers[0].ToolLock
 			p.Layers[i].ToolLock = l.ToolLock
@@ -234,11 +263,12 @@ func (p *providerPlanYaml) validate() error {
 			}
 			p.Layers[i].Version = l.ToolLock.Version
 		} else if l.Version == "" {
-			p.Layers[i].Version = pins[provider]
-		} else if (provider == "uv" || provider == "uv-runtime") && exactUvVersion.MatchString(l.Version) {
-			// Resolve the exact tool privately for this platform at build time.
-		} else if l.NativeToolPin == nil && l.Version != pins[provider] {
-			return fmt.Errorf("unsupported %s version %q", provider, l.Version)
+			p.Layers[i].Version = defaultProviderPin(provider)
+		} else if l.NativeToolPin == nil && l.Version != defaultProviderPin(provider) {
+			exactUVPin := (provider == "uv" || provider == "uv-runtime") && exactUvVersion.MatchString(l.Version)
+			if !exactUVPin {
+				return fmt.Errorf("unsupported %s version %q", provider, l.Version)
+			}
 		}
 		if l.NativeToolPin != nil {
 			if provider != "rattler" && provider != "micromamba" {

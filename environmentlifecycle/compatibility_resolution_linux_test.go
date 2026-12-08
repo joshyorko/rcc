@@ -251,3 +251,130 @@ func TestLinuxNativeRequirementsSkipWrongMachine(t *testing.T) {
 		t.Fatalf("usable native library not resolved after wrong-machine candidate: %v", required)
 	}
 }
+
+func TestLinuxNativeRequirementsSymlinkExecutableResolvesOriginFromTarget(t *testing.T) {
+	root, executable, _ := linuxCompatibilityFixture(t, "lib", "old:$ORIGIN/../lib", "")
+	alias := filepath.Join(root, "nested", "bin", "check-alias")
+	if err := os.MkdirAll(filepath.Dir(alias), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	relTarget, err := filepath.Rel(filepath.Dir(alias), executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(relTarget, alias); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(alias)
+	command.Env = []string{"LD_LIBRARY_PATH="}
+	if output, runErr := command.CombinedOutput(); runErr != nil {
+		t.Fatalf("loader failed on symlinked executable: %v: %s", runErr, output)
+	}
+	required, _, err := linuxNativeRequirements(root)
+	if err != nil {
+		t.Fatalf("linuxNativeRequirements failed: %v", err)
+	}
+	if slices.Contains(required, "librccfixture.so.1") {
+		t.Fatalf("bundled library via symlinked executable $ORIGIN falsely marked external: %v", required)
+	}
+}
+
+func TestLinuxNativeRequirementsFallBackToProgramHeaderDynamic(t *testing.T) {
+	root, executable, _ := linuxCompatibilityFixture(t, "lib", "$ORIGIN/../lib", "")
+	file, err := elf.Open(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := file.ByteOrder
+	shoff := int64(0)
+	shentsize := 0
+	shnum := 0
+	dynIdx := -1
+	for i, sec := range file.Sections {
+		if sec.Type == elf.SHT_DYNAMIC {
+			dynIdx = i
+			break
+		}
+	}
+	_ = file.Close()
+	if dynIdx < 0 {
+		t.Skip("fixture has no SHT_DYNAMIC section")
+	}
+	raw, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shoff = int64(order.Uint64(raw[40:48]))
+	shentsize = int(order.Uint16(raw[58:60]))
+	shnum = int(order.Uint16(raw[60:62]))
+	if dynIdx >= shnum {
+		t.Fatalf("invalid section index %d >= %d", dynIdx, shnum)
+	}
+	// Corrupt SHT_DYNAMIC sh_offset past EOF (matching patchelf-damaged Conda binaries)
+	// while leaving PT_DYNAMIC program header intact.
+	secBase := int(shoff) + dynIdx*shentsize
+	order.PutUint64(raw[secBase+24:secBase+32], uint64(len(raw)+4096))
+	if err := os.WriteFile(executable, raw, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	required, _, err := linuxNativeRequirements(root)
+	if err != nil {
+		t.Fatalf("valid PT_DYNAMIC fallback failed when SHT_DYNAMIC was damaged: %v", err)
+	}
+	if !slices.Contains(required, "libc.so.6") {
+		t.Fatalf("expected libc.so.6 via PT_DYNAMIC fallback, got %v", required)
+	}
+	if slices.Contains(required, "librccfixture.so.1") {
+		t.Fatalf("bundled library via PT_DYNAMIC fallback falsely marked external: %v", required)
+	}
+}
+
+func TestLinuxNativeRequirementsSemicolonLDLibraryPathAndSymlinkDotDot(t *testing.T) {
+	// Semicolon-separated recorded LD_LIBRARY_PATH (glibc dl-load.c supports both ':' and ';').
+	root, executable, _ := linuxCompatibilityFixture(t, "extra", "", "")
+	content, _ := json.Marshal(map[string]string{"LD_LIBRARY_PATH": filepath.Join(root, "unused") + ";" + filepath.Join(root, "extra")})
+	if err := os.WriteFile(filepath.Join(root, "rcc_activate.json"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	required, _, err := linuxNativeRequirements(root)
+	if err != nil {
+		t.Fatalf("semicolon LD_LIBRARY_PATH failed: %v", err)
+	}
+	if slices.Contains(required, "librccfixture.so.1") {
+		t.Fatalf("semicolon LD_LIBRARY_PATH missed bundled library: %v", required)
+	}
+	command := exec.Command(executable)
+	command.Env = []string{"LD_LIBRARY_PATH=" + filepath.Join(root, "unused") + ";" + filepath.Join(root, "extra")}
+	if output, runErr := command.CombinedOutput(); runErr != nil {
+		t.Fatalf("loader failed with semicolon LD_LIBRARY_PATH: %v: %s", runErr, output)
+	}
+
+	// Symlink before '..' in RUNPATH: $ORIGIN/../alias/../lib where alias -> nested/deep resolves to nested/lib, not root/lib.
+	root2, executable2, realLib := linuxCompatibilityFixture(t, filepath.Join("nested", "lib"), "$ORIGIN/../alias/../lib", "")
+	deepDir := filepath.Join(root2, "nested", "deep")
+	if err := os.MkdirAll(deepDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("nested", "deep"), filepath.Join(root2, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	// Put an invalid unused decoy in root2/lib — lexical cleaning would wrongly pick it and error!
+	if err := os.MkdirAll(filepath.Join(root2, "lib"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root2, "lib", filepath.Base(realLib)), []byte("invalid unused decoy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd2 := exec.Command(executable2)
+	cmd2.Env = []string{"LD_LIBRARY_PATH="}
+	if output, runErr := cmd2.CombinedOutput(); runErr != nil {
+		t.Fatalf("loader failed on symlink/.. fixture: %v: %s", runErr, output)
+	}
+	required2, _, err := linuxNativeRequirements(root2)
+	if err != nil {
+		t.Fatalf("symlink/.. fixture failed: %v", err)
+	}
+	if slices.Contains(required2, "librccfixture.so.1") {
+		t.Fatalf("symlink/.. fixture missed bundled library: %v", required2)
+	}
+}

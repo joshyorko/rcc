@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -13,8 +14,8 @@ import (
 )
 
 type dependencyRequest struct {
-	name, constraint, provider string
-	pypi                       bool
+	name, constraint, provider   string
+	pypi, skipped, unknownMarker bool
 }
 
 type dependencyComparison struct {
@@ -24,12 +25,10 @@ type dependencyComparison struct {
 	status                     string
 }
 
-// The effective prefix identity already includes selected dev requirements and
-// canonical provider ordering. A manifest fallback also supports old prefixes.
 func comparisonEnvironment(goldenfile, manifest string) (*Environment, error) {
 	identity := filepath.Join(filepath.Dir(goldenfile), "identity.yaml")
 	if _, err := os.Stat(identity); err == nil {
-		return ReadPackageCondaYaml(identity, false)
+		return readRecordedProviderIdentity(identity)
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -39,15 +38,31 @@ func comparisonEnvironment(goldenfile, manifest string) (*Environment, error) {
 func dependencyRequests(env *Environment) []dependencyRequest {
 	var requests []dependencyRequest
 	push := func(raw, provider string, pypi bool) {
-		dep := AsDependency(raw)
+		spec := raw
+		skipped := false
+		unknownMarker := false
+		if pypi {
+			if head, marker, hasMarker := strings.Cut(raw, ";"); hasMarker {
+				spec = strings.TrimSpace(head)
+				applies, known := markerAppliesOnPlatform(marker, runtime.GOOS, runtime.GOARCH)
+				if !known {
+					unknownMarker = true
+				} else if !applies {
+					skipped = true
+				}
+			}
+		}
+		dep := AsDependency(spec)
 		if dep == nil || strings.HasPrefix(dep.Name, "-") {
 			return
 		}
 		name := strings.ToLower(dep.Name)
 		if pypi {
 			name = providerPackageName(strings.SplitN(name, "[", 2)[0])
+		} else if _, pkg, qualified := strings.Cut(name, "::"); qualified {
+			name = pkg
 		}
-		candidate := dependencyRequest{name, dep.Qualifier + dep.Versions, provider, pypi}
+		candidate := dependencyRequest{name, dep.Qualifier + dep.Versions, provider, pypi, skipped, unknownMarker}
 		for _, seen := range requests {
 			if seen == candidate {
 				return
@@ -91,10 +106,18 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 		if index, ok := owners[providerPackageName(dep.Name)]; ok && index >= 0 && index < len(env.ProviderPlan.Layers) {
 			return fmt.Sprintf("%s[%d]", env.ProviderPlan.Layers[index].Provider, index)
 		}
-		return "unknown" // A request does not prove which installer supplied a package.
+		return "unknown"
 	}
 	for _, request := range requests {
+		if request.skipped {
+			rows = append(rows, dependencyComparison{name: request.name, constraint: request.constraint, provider: request.provider, status: "Skipped"})
+			continue
+		}
 		row := dependencyComparison{name: request.name, constraint: request.constraint, provider: request.provider, status: "Missing"}
+		if request.unknownMarker {
+			row.status = "Unknown"
+		}
+		unprovenCondaFallback := false
 		for _, installed := range gold {
 			name := strings.ToLower(installed.Name)
 			if request.pypi {
@@ -103,29 +126,49 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 			if name != request.name || !request.pypi && installed.Origin == "pypi" {
 				continue
 			}
-			// Prefer the Python distribution listing, retaining the Conda inventory
-			// fallback because golden-ee deduplicates matching names and versions.
+			if request.pypi && installed.Origin != "pypi" {
+				if owners != nil {
+					if _, owned := owners[request.name]; !owned {
+						continue
+					}
+				} else if row.installed == nil {
+					row.installed = installed
+					unprovenCondaFallback = true
+					continue
+				}
+			}
 			if row.installed == nil || installed.Origin == "pypi" {
 				row.installed = installed
+				unprovenCondaFallback = false
 			}
 		}
 		if row.installed != nil {
 			used[row.installed] = true
-			row.installedProvider = installedProvider(row.installed)
-			satisfied, known := diagnosticSatisfaction(request.constraint, row.installed.Version, request.pypi)
-			row.status = "Unknown"
-			if known {
-				row.status = "Drifted"
-				if satisfied {
-					row.status = "Satisfied"
+			if request.pypi && row.installed.Origin != "pypi" && owners != nil {
+				if index, ok := owners[request.name]; ok && env.ProviderPlan != nil && index >= 0 && index < len(env.ProviderPlan.Layers) {
+					row.installedProvider = fmt.Sprintf("%s[%d]", env.ProviderPlan.Layers[index].Provider, index)
+				} else {
+					row.installedProvider = installedProvider(row.installed)
+				}
+			} else {
+				row.installedProvider = installedProvider(row.installed)
+			}
+			if unprovenCondaFallback {
+				row.status = "Unknown"
+			} else {
+				satisfied, known := diagnosticSatisfaction(request.constraint, row.installed.Version, request.pypi)
+				row.status = "Unknown"
+				if known {
+					row.status = "Drifted"
+					if satisfied {
+						row.status = "Satisfied"
+					}
 				}
 			}
 		}
 		var interval diagnosticInterval
 		for _, other := range requests {
-			if sameRequestedPackage(request, other) {
-				// Unsupported syntax cannot prove a conflict, but constraints we do
-				// understand may independently prove that the intersection is empty.
+			if !other.skipped && sameRequestedPackage(request, other) {
 				addition := interval
 				if addDiagnosticConstraints(&addition, other.constraint, other.pypi) {
 					interval = addition
@@ -178,12 +221,20 @@ func showRequestedDependencies(goldenfile string, env *Environment, gold depende
 			}
 		}
 	}
+	rows := comparisonRows(env, gold, owners)
+	if uvRuntimeMissingInventory(goldenfile, env, gold) {
+		for i := range rows {
+			if rows[i].name == "python" && !rows[i].installedOrEmpty() && rows[i].status == "Missing" {
+				rows[i].status = "Unknown"
+			}
+		}
+	}
 	common.WaitLogs()
 	tabbed := tabwriter.NewWriter(os.Stderr, 2, 4, 2, ' ', 0)
 	if _, err := fmt.Fprintln(tabbed, "Wanted\tConstraint\tProvider\t|\tAvailable\tVersion\tOrigin\tProvider\t|\tStatus"); err != nil {
 		return err
 	}
-	for _, row := range comparisonRows(env, gold, owners) {
+	for _, row := range rows {
 		name, constraint, provider := row.name, row.constraint, row.provider
 		if provider == "" {
 			name, constraint, provider = "-", "-", "-"
@@ -207,13 +258,147 @@ func showRequestedDependencies(goldenfile string, env *Environment, gold depende
 	return nil
 }
 
+func (it dependencyComparison) installedOrEmpty() bool {
+	return it.installed != nil
+}
+
+func uvRuntimeMissingInventory(goldenfile string, env *Environment, gold dependencies) bool {
+	isUVRuntime := env.IsUvNative() || (env.ProviderPlan != nil && len(env.ProviderPlan.Layers) > 0 && env.ProviderPlan.Layers[0].Provider == "uv-runtime")
+	if !isUVRuntime {
+		return false
+	}
+	if _, found := gold.Lookup("python", false); found {
+		return false
+	}
+	_, hasPython := FindPython(filepath.Dir(goldenfile))
+	return hasPython
+}
+
 func declaredDependenciesSatisfied(env *Environment, fixed dependencies) bool {
+	prePRUVRuntime := env.ProviderPlan != nil && len(env.ProviderPlan.Layers) > 0 && env.ProviderPlan.Layers[0].Provider == "uv-runtime"
+	if prePRUVRuntime {
+		_, hasPython := fixed.Lookup("python", false)
+		prePRUVRuntime = !hasPython
+	}
 	for _, row := range comparisonRows(env, fixed, nil) {
-		if row.provider != "" && row.status != "Satisfied" {
+		if prePRUVRuntime && row.name == "python" && row.status == "Missing" {
+			continue
+		}
+		if row.provider != "" && (row.status == "Missing" || row.status == "Drifted" || row.status == "Conflict") {
 			return false
 		}
 	}
 	return true
+}
+
+func exactDiagnosticPin(request dependencyRequest) bool {
+	constraint := request.constraint
+	if constraint == "" || strings.ContainsAny(constraint, ",*") {
+		return false
+	}
+	if strings.HasPrefix(constraint, "==") {
+		return true
+	}
+	return strings.HasPrefix(request.provider, "uv-runtime") && strings.HasPrefix(constraint, "=")
+}
+
+func markerAppliesOnPlatform(marker, goos, goarch string) (bool, bool) {
+	marker = strings.TrimSpace(marker)
+	if marker == "" || strings.ContainsAny(marker, "()") {
+		return true, false
+	}
+	orParts := strings.Split(marker, " or ")
+	anyTrue := false
+	for _, orPart := range orParts {
+		andParts := strings.Split(orPart, " and ")
+		allTrue := true
+		for _, clause := range andParts {
+			ok, known := evalSimplePlatformClause(clause, goos, goarch)
+			if !known {
+				return true, false
+			}
+			if !ok {
+				allTrue = false
+			}
+		}
+		if allTrue {
+			anyTrue = true
+		}
+	}
+	return anyTrue, true
+}
+
+func evalSimplePlatformClause(clause, goos, goarch string) (bool, bool) {
+	clause = strings.TrimSpace(clause)
+	op := "=="
+	left, right, found := strings.Cut(clause, "==")
+	if !found {
+		op = "!="
+		left, right, found = strings.Cut(clause, "!=")
+	}
+	if !found {
+		return true, false
+	}
+	left = strings.TrimSpace(left)
+	right = strings.TrimSpace(right)
+	if len(right) < 2 || (right[0] != '"' && right[0] != '\'') || right[len(right)-1] != right[0] {
+		return true, false
+	}
+	want := right[1 : len(right)-1]
+	actual, ok := markerPlatformValue(left, goos, goarch)
+	if !ok {
+		return true, false
+	}
+	matched := actual == want
+	if left == "platform_machine" {
+		matched = strings.EqualFold(actual, want)
+	}
+	if op == "!=" {
+		return !matched, true
+	}
+	return matched, true
+}
+
+func markerPlatformValue(variable, goos, goarch string) (string, bool) {
+	switch variable {
+	case "sys_platform":
+		switch goos {
+		case "windows":
+			return "win32", true
+		case "linux", "darwin":
+			return goos, true
+		}
+	case "os_name":
+		if goos == "windows" {
+			return "nt", true
+		}
+		if goos == "linux" || goos == "darwin" {
+			return "posix", true
+		}
+	case "platform_system":
+		switch goos {
+		case "windows":
+			return "Windows", true
+		case "linux":
+			return "Linux", true
+		case "darwin":
+			return "Darwin", true
+		}
+	case "platform_machine":
+		switch goarch {
+		case "amd64":
+			if goos == "windows" {
+				return "AMD64", true
+			}
+			return "x86_64", true
+		case "arm64":
+			if goos == "darwin" {
+				return "arm64", true
+			}
+			return "aarch64", true
+		}
+	}
+	return "", false
 }
 
 func (it *Environment) diagnoseProviderDependencies(target *common.DiagnosticStatus, production bool) {
@@ -244,11 +429,7 @@ func (it *Environment) diagnoseProviderDependencies(target *common.DiagnosticSta
 		if !dependency.IsCacheable() {
 			diagnose.Warning(common.CategoryEnvironmentCache, "", "%s dependency %q is not publicly cacheable.", request.provider, dependency.Original)
 		}
-		// Ranges are supported installer input, while exact pins are still the
-		// recommended production/cache policy. Do not reject accepted syntax.
-		isExact := (strings.HasPrefix(request.constraint, "==") && !strings.Contains(request.constraint, "*")) ||
-			(strings.HasPrefix(request.constraint, "=") && !strings.ContainsAny(request.constraint, ",*"))
-		if request.constraint == "" || !isExact {
+		if !exactDiagnosticPin(request) {
 			notice := diagnose.Warning
 			if production {
 				notice = diagnose.Fail

@@ -205,10 +205,12 @@ func goldenMasterWithCondaAndUV(targetFolder string, pipUsed bool, uv, python st
 		fail.On(captureErr != nil, "Failed to list uv dependencies, reason: %v", captureErr)
 		listing, parseErr := parseDependencies("pypi", []byte(out))
 		fail.On(parseErr != nil, "Failed to parse uv dependencies, reason: %v", parseErr)
+		layerPyPIOwners := loadRecordedPyPILayerOwners(targetFolder)
 		for _, entry := range listing {
-			if seen[strings.ToLower(entry.Name)] != entry.Version {
+			key := strings.ToLower(entry.Name)
+			if seen[key] != entry.Version || layerPyPIOwners[providerPackageName(entry.Name)] > 0 {
 				collector = append(collector, entry)
-				seen[strings.ToLower(entry.Name)] = entry.Version
+				seen[key] = entry.Version
 			}
 		}
 	} else if pipUsed {
@@ -258,25 +260,50 @@ func goldenMasterUvNative(targetFolder, uvBinary, python string) (err error) {
 	return pathlib.WriteFile(goldenfile, body, 0644)
 }
 
-func LoadWantedDependencies(filename string) dependencies {
+func loadRecordedPyPILayerOwners(prefix string) map[string]int {
+	owners := map[string]int{}
+	for index := 0; ; index++ {
+		body, err := os.ReadFile(providerLayerInventoryPath(prefix, index))
+		if err != nil {
+			if index == 0 {
+				continue
+			}
+			break
+		}
+		var names []string
+		if json.Unmarshal(body, &names) != nil {
+			continue
+		}
+		for _, name := range names {
+			owners[providerPackageName(name)] = index
+		}
+	}
+	return owners
+}
+
+func loadWantedSnapshot(filename string) (dependencies, bool) {
 	body, err := os.ReadFile(filename)
 	if err != nil {
-		return dependencies{}
+		return dependencies{}, false
 	}
 	result := make(dependencies, 0, 100)
-	err = yaml.Unmarshal(body, &result)
-	if err != nil {
-		return dependencies{}
+	if err := yaml.Unmarshal(body, &result); err != nil {
+		return dependencies{}, false
 	}
-	return result.sorted()
+	return result.sorted(), true
+}
+
+func LoadWantedDependencies(filename string) dependencies {
+	result, _ := loadWantedSnapshot(filename)
+	return result
 }
 
 func SideBySideViewOfDependencies(goldenfile, wantedfile string, manifest ...string) (err error) {
 	defer fail.Around(&err)
 
 	gold := LoadWantedDependencies(goldenfile)
-	want := LoadWantedDependencies(wantedfile)
-	if len(want) == 0 {
+	want, isSnapshot := loadWantedSnapshot(wantedfile)
+	if len(want) == 0 && !isSnapshot {
 		requested := wantedfile
 		if len(manifest) > 0 {
 			requested = manifest[0]

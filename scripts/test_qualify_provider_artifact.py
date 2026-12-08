@@ -15,7 +15,9 @@ class QualificationEvidenceTests(unittest.TestCase):
             consumer = Path(tmp) / 'consumer'
             prefix = consumer / 'prefix'
             prefix.mkdir(parents=True)
-            self.assertEqual(qualify.consumer_prefix({'path': str(prefix)}, consumer), prefix)
+            self.assertEqual(qualify.consumer_prefix({'path': str(prefix)}, consumer), prefix.resolve(strict=True))
+            with self.assertRaisesRegex(RuntimeError, 'escapes consumer'):
+                qualify.consumer_prefix({'path': str(consumer)}, consumer)
             with self.assertRaisesRegex(RuntimeError, 'escapes consumer'):
                 qualify.consumer_prefix({'path': tmp}, consumer)
 
@@ -35,7 +37,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             self.assertEqual(qualify.publish_input(package), ['--environment', str(package.resolve())])
 
     def test_missing_or_skipped_evidence_is_rejected(self):
-        for value in ({}, {'exitCode': 0, 'skipped': True}, {'exitCode': False}, []):
+        for value in ({}, {'exitCode': 0, 'skipped': True}, {'exitCode': 0, 'status': 'skipped'}, {'exitCode': False}, []):
             with self.subTest(value=value), self.assertRaises(RuntimeError):
                 qualify.evidence(json.dumps(value), 'execution', {'exitCode': 0})
 
@@ -44,6 +46,8 @@ class QualificationEvidenceTests(unittest.TestCase):
                 'materializationId': 'materialization', 'path': '/prefix',
                 'trustCarrierPath': '/trust', 'cacheHit': 'local-materialization'}
         self.assertEqual(qualify.acquire_evidence(json.dumps(good), 'sha256:test'), good)
+        with self.assertRaisesRegex(RuntimeError, 'cold acquisition'):
+            qualify.acquire_evidence(json.dumps(good), 'sha256:test', cold=True)
         for key in good:
             changed = dict(good)
             changed.pop(key)
