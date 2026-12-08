@@ -126,7 +126,7 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 			if sameRequestedPackage(request, other) {
 				// Unsupported syntax cannot prove a conflict, but constraints we do
 				// understand may independently prove that the intersection is empty.
-				var addition diagnosticInterval = interval
+				addition := interval
 				if addDiagnosticConstraints(&addition, other.constraint, other.pypi) {
 					interval = addition
 				}
@@ -180,7 +180,9 @@ func showRequestedDependencies(goldenfile string, env *Environment, gold depende
 	}
 	common.WaitLogs()
 	tabbed := tabwriter.NewWriter(os.Stderr, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(tabbed, "Wanted\tConstraint\tProvider\t|\tAvailable\tVersion\tOrigin\tProvider\t|\tStatus")
+	if _, err := fmt.Fprintln(tabbed, "Wanted\tConstraint\tProvider\t|\tAvailable\tVersion\tOrigin\tProvider\t|\tStatus"); err != nil {
+		return err
+	}
 	for _, row := range comparisonRows(env, gold, owners) {
 		name, constraint, provider := row.name, row.constraint, row.provider
 		if provider == "" {
@@ -192,13 +194,15 @@ func showRequestedDependencies(goldenfile string, env *Environment, gold depende
 		if row.installed != nil {
 			available, version, origin, owner = row.installed.Name, row.installed.Version, row.installed.Origin, row.installedProvider
 		}
-		fmt.Fprintf(tabbed, "%s\t%s\t%s\t|\t%s\t%s\t%s\t%s\t|\t%s\n", name, constraint, provider, available, version, origin, owner, row.status)
+		if _, err := fmt.Fprintf(tabbed, "%s\t%s\t%s\t|\t%s\t%s\t%s\t%s\t|\t%s\n", name, constraint, provider, available, version, origin, owner, row.status); err != nil {
+			return err
+		}
 	}
 	if err := tabbed.Flush(); err != nil {
 		return err
 	}
 	if len(gold) == 0 {
-		return fmt.Errorf("Running against old environment, which does not have 'golden-ee.yaml' file.")
+		return fmt.Errorf("running against old environment, which does not have 'golden-ee.yaml' file")
 	}
 	return nil
 }
@@ -242,7 +246,9 @@ func (it *Environment) diagnoseProviderDependencies(target *common.DiagnosticSta
 		}
 		// Ranges are supported installer input, while exact pins are still the
 		// recommended production/cache policy. Do not reject accepted syntax.
-		if request.constraint == "" || !strings.HasPrefix(request.constraint, "==") && !(strings.HasPrefix(request.constraint, "=") && !strings.ContainsAny(request.constraint, ",*")) || strings.Contains(request.constraint, "*") {
+		isExact := (strings.HasPrefix(request.constraint, "==") && !strings.Contains(request.constraint, "*")) ||
+			(strings.HasPrefix(request.constraint, "=") && !strings.ContainsAny(request.constraint, ",*"))
+		if request.constraint == "" || !isExact {
 			notice := diagnose.Warning
 			if production {
 				notice = diagnose.Fail

@@ -22,12 +22,18 @@ func comparisonOutput(t *testing.T, golden, wanted string, manifest ...string) (
 	}
 	os.Stderr = writer
 	err = SideBySideViewOfDependencies(golden, wanted, manifest...)
-	writer.Close()
+	closeWriterErr := writer.Close()
 	os.Stderr = saved
 	body, readErr := io.ReadAll(reader)
-	reader.Close()
+	closeReaderErr := reader.Close()
+	if closeWriterErr != nil {
+		t.Fatal(closeWriterErr)
+	}
 	if readErr != nil {
 		t.Fatal(readErr)
+	}
+	if closeReaderErr != nil {
+		t.Fatal(closeReaderErr)
 	}
 	return string(body), err
 }

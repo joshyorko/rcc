@@ -70,7 +70,12 @@ def main(helper, rcc_binary, cache, artifact=False):
               ("Darwin", "arm64"): "osx-arm64", ("Darwin", "x86_64"): "osx-64",
               ("Windows", "AMD64"): "win-64"}[platform.system(), platform.machine()]
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    for conda, pypi in (("rattler", "pip"), ("rattler", "uv"), ("micromamba", "pip"), ("micromamba", "uv")):
+    # The original four cases retain signed Artifact qualification. Additional
+    # ordinary pip-present UV compositions exercise runtime integration only.
+    cases = (("rattler", "pip", True), ("rattler", "uv", False),
+             ("micromamba", "pip", True), ("micromamba", "uv", False),
+             ("rattler", "uv", True), ("micromamba", "uv", True))
+    for conda, pypi, owner_pip in cases:
         with tempfile.TemporaryDirectory(prefix="rcc-native-mixed-") as tmp:
             root = Path(tmp)
             home = root / "home"
@@ -79,7 +84,7 @@ def main(helper, rcc_binary, cache, artifact=False):
             channel, records = prepare_profile_channel(home, cache, target)
             if not any(records[target][key] for key in ("packages", "packages.conda")):
                 raise RuntimeError(f"no verified archives for {target}")
-            if pypi == "uv":
+            if not owner_pip:
                 prepare_no_pip_channel(channel, records, target)
                 if conda == "micromamba":
                     # Micromamba otherwise injects pip even when the archive does not.
@@ -97,7 +102,7 @@ def main(helper, rcc_binary, cache, artifact=False):
                 for name, body in files.items():
                     wheel.writestr(name, body)
             manifest = root / "package.yaml"
-            packages = "python=3.12.15, zlib=1.3.2, provider-receipt=1" + (", pip=25.0.1" if pypi == "pip" else "")
+            packages = "python=3.12.15, zlib=1.3.2, provider-receipt=1" + (", pip=25.0.1" if owner_pip else "")
             manifest.write_text(
                 "dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n"
                 f"    - provider: {conda}\n      channels: [local]\n      packages: [{packages}]\n"
@@ -152,12 +157,12 @@ print(json.dumps(dict(python=sys.executable, pythonVersion=platform.python_versi
             runtime = json.loads(check.stdout)
             if not Path(runtime["python"]).resolve(strict=True).is_relative_to(prefix):
                 raise RuntimeError(f"staged Python launched an interpreter outside {prefix}")
-            assert (runtime["pythonVersion"], runtime["pipVersion"], runtime["zlibVersion"]) == ("3.12.15", "25.0.1" if pypi == "pip" else None, "1.3.2"), runtime
+            assert (runtime["pythonVersion"], runtime["pipVersion"], runtime["zlibVersion"]) == ("3.12.15", "25.0.1" if owner_pip else None, "1.3.2"), runtime
             if "provider-receipt" not in (prefix / "golden-ee.yaml").read_text():
                 raise RuntimeError(f"{conda}->{pypi}: wheel absent from environment inventory")
             owner_dists = json.loads((prefix / "rcc-provider-pypi-layer-0.json").read_text())
             layer_dists = json.loads((prefix / "rcc-provider-pypi-layer-1.json").read_text())
-            if ("pip" in owner_dists) != (pypi == "pip") or layer_dists != ["provider-receipt"]:
+            if ("pip" in owner_dists) != owner_pip or layer_dists != ["provider-receipt"]:
                 raise RuntimeError(f"{conda}->{pypi}: unexpected installed distribution ownership")
             # Conflicting same-layer requests belong to the installer, not
             # ownership preflight. Failed construction must not publish a final
@@ -176,7 +181,8 @@ print(json.dumps(dict(python=sys.executable, pythonVersion=platform.python_versi
             manifest.write_text(original_manifest)
             subprocess.run([str(rcc_binary), "holotree", "variables", str(manifest), "--json", "--no-build"],
                            env=env, text=True, capture_output=True, check=True, timeout=150)
-            if artifact:
+            qualify_artifact = artifact and not (pypi == "uv" and owner_pip)
+            if qualify_artifact:
                 robot = root / "robot.yaml"
                 (root / "conda.yaml").write_text(manifest.read_text().replace("post-install:", "rccPostInstall:"))
                 robot.write_text("environmentConfigs: [conda.yaml]\nartifactsDir: output\ntasks:\n  probe:\n    shell: python -c \"import provider_receipt\"\n")
@@ -186,6 +192,7 @@ print(json.dumps(dict(python=sys.executable, pythonVersion=platform.python_versi
                                     "--publisher-home", str(home), "--wheel-dir", str(wheels),
                                     "--target", target], check=True, timeout=600)
             print(json.dumps({"sourceSHA": source, "platform": target, "conda": conda, "pypi": pypi,
+                              "ownerPip": owner_pip, "artifactQualified": qualify_artifact,
                               "helperSHA256": sha256(helper) if helper else None, "rccSHA256": sha256(rcc_binary),
                               "wheelSHA256": sha256(wheel_path), **runtime,
                               "inventory": True, "coldActivation": True, "partialActivation": True,
