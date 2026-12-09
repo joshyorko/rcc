@@ -643,9 +643,9 @@ func newLiveInternal(yaml, condaYaml, requirementsText, key string, force, fresh
 			return false, true
 		}
 		if finalEnv.ProviderPlan.Layers[0].Provider == "rattler" {
-			err = goldenMasterWithCondaAndUV(targetFolder, pipUsed, selectedUV, python, ownerBinary, "list", targetFolder)
+			err = goldenMasterWithOwners(targetFolder, pipUsed, selectedUV, python, finalEnv, ownerBinary, "list", targetFolder)
 		} else {
-			err = goldenMasterWithCondaAndUV(targetFolder, pipUsed, selectedUV, python, ownerBinary, "list", "--json")
+			err = goldenMasterWithOwners(targetFolder, pipUsed, selectedUV, python, finalEnv, ownerBinary, "list", "--json")
 		}
 	} else {
 		err = goldenMaster(targetFolder, pipUsed)

@@ -23,31 +23,19 @@ type (
 	}
 )
 
-func (it *internalPackage) AsEnvironment(devDependencies bool) (*Environment, error) {
+func (it *internalPackage) AsEnvironment(devDependencies bool) *Environment {
 	result := &Environment{
 		Channels:    []string{"conda-forge"},
 		PostInstall: []string{},
 	}
 	seenScripts := make(map[string]bool)
 	result.PostInstall = addItem(seenScripts, it.PostInstall, result.PostInstall)
-	if err := pushConda(result, it.condaDependencies(it.Dependencies)); err != nil {
-		return nil, err
-	}
-	if err := pushPip(result, it.pipDependencies(it.Dependencies)); err != nil {
-		return nil, err
-	}
+	result.pushLegacy(it.condaDependencies(it.Dependencies), it.pipDependencies(it.Dependencies))
 	if devDependencies {
-		if err := pushConda(result, it.condaDependencies(it.DevDependencies)); err != nil {
-			return nil, err
-		}
-		if err := pushPip(result, it.pipDependencies(it.DevDependencies)); err != nil {
-			return nil, err
-		}
+		result.pushLegacy(it.condaDependencies(it.DevDependencies), it.pipDependencies(it.DevDependencies))
 	}
-	if err := result.pipPromote(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	_ = result.pipPromote()
+	return result
 }
 
 type providerPlanYaml struct {
@@ -114,7 +102,7 @@ func packageYamlFrom(content []byte, devDependencies bool) (*Environment, error)
 	if err != nil {
 		return nil, err
 	}
-	return result.AsEnvironment(devDependencies)
+	return result.AsEnvironment(devDependencies), nil
 }
 
 func ReadPackageCondaYamlFromContents(content []byte, filename string, devDependencies bool) (*Environment, error) {

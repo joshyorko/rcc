@@ -43,6 +43,10 @@ type Environment struct {
 	PostInstall  []string
 	ProviderPlan *ProviderPlan
 	freezeError  error
+	// declared keeps legacy requests that normalization may drop, so
+	// diagnostics can report conflicts without changing legacy identity.
+	declaredConda []*Dependency
+	declaredPip   []*Dependency
 }
 
 // ProviderPlan is the canonical ordered package installation plan. A nil plan
@@ -142,12 +146,6 @@ func (it *Dependency) ChooseSpecific(right *Dependency) (*Dependency, error) {
 	if it.ExactlySame(right) {
 		return it, nil
 	}
-	if it.Versions != "" && it.Versions == right.Versions && (it.Qualifier == "=" && right.Qualifier == "==" || it.Qualifier == "==" && right.Qualifier == "=") {
-		if right.Qualifier == "==" {
-			return right, nil
-		}
-		return it, nil
-	}
 	return nil, fmt.Errorf("Wont choose between dependencies: %v vs. %v", it.Original, right.Original)
 }
 
@@ -160,7 +158,7 @@ func (it *Dependency) Index(others []*Dependency) int {
 	return -1
 }
 
-func (it *internalEnvironment) AsEnvironment() (*Environment, error) {
+func (it *internalEnvironment) AsEnvironment() *Environment {
 	result := &Environment{
 		Name:        it.Name,
 		Prefix:      it.Prefix,
@@ -174,16 +172,32 @@ func (it *internalEnvironment) AsEnvironment() (*Environment, error) {
 		common.Debug("Using local conda channel from: %v", channel)
 	}
 	pushChannels(result, it.Channels)
-	if err := pushConda(result, it.condaDependencies()); err != nil {
-		return nil, err
+	result.pushLegacy(it.condaDependencies(), it.pipDependencies())
+	_ = result.pipPromote()
+	return result
+}
+
+// pushLegacy preserves historical normalization: a contradictory request
+// stops that list instead of failing the load.
+func (it *Environment) pushLegacy(conda, pip []*Dependency) {
+	it.declaredConda = append(it.declaredConda, conda...)
+	it.declaredPip = append(it.declaredPip, pip...)
+	_ = pushConda(it, conda)
+	_ = pushPip(it, pip)
+}
+
+func (it *Environment) requestedConda() []*Dependency {
+	if it.declaredConda != nil || it.declaredPip != nil {
+		return it.declaredConda
 	}
-	if err := pushPip(result, it.pipDependencies()); err != nil {
-		return nil, err
+	return it.Conda
+}
+
+func (it *Environment) requestedPip() []*Dependency {
+	if it.declaredConda != nil || it.declaredPip != nil {
+		return it.declaredPip
 	}
-	if err := result.pipPromote(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return it.Pip
 }
 
 func remove(index int, target []*Dependency) []*Dependency {
@@ -584,6 +598,8 @@ func (it *Environment) Merge(right *Environment) (*Environment, error) {
 	result.PostInstall = addItem(seenScripts, it.PostInstall, result.PostInstall)
 	result.PostInstall = addItem(seenScripts, right.PostInstall, result.PostInstall)
 
+	result.declaredConda = append(append([]*Dependency{}, it.requestedConda()...), right.requestedConda()...)
+	result.declaredPip = append(append([]*Dependency{}, it.requestedPip()...), right.requestedPip()...)
 	err := pushConda(result, it.Conda)
 	if err != nil {
 		return nil, err
@@ -926,7 +942,7 @@ func CondaYamlFrom(content []byte) (*Environment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return result.AsEnvironment()
+	return result.AsEnvironment(), nil
 }
 
 func pipContent(result []*Dependency, value interface{}) []*Dependency {

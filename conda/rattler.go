@@ -132,7 +132,7 @@ func providerExecutable(layer ProviderLayer) (string, error) {
 		if layer.ToolLock != nil {
 			return ResolveLockedUv(*layer.ToolLock)
 		}
-		if version, _, _, ok := blobs.ProviderDefaultInfo("uv"); ok && version == layer.Version {
+		if isEmbeddedProviderDefault("uv", layer.Version) {
 			return embeddedTool("uv")
 		}
 		if MustUv(layer.Version) {

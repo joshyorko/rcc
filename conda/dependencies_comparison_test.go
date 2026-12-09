@@ -271,6 +271,13 @@ func TestUVNativeInventoryRecordsInterpreterVersion(t *testing.T) {
 		t.Fatalf("Python runtime inventory: %#v", fixed)
 	}
 	env := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{{Provider: "uv-runtime", Packages: []string{"python=3.12.8"}}, {Provider: "uv", Packages: []string{"demo==1.0"}}}}}
+	writeComparisonFixture(t, dir, "python", "#!/bin/sh\nprintf '3.14.0rc2\\n'\n")
+	if err := goldenMasterUvNative(dir, uv, python); err != nil {
+		t.Fatalf("prerelease runtime rejected: %v", err)
+	}
+	if installed, _ := LoadWantedDependencies(GoldenMasterFilename(dir)).Lookup("python", false); installed == nil || installed.Version != "3.14.0rc2" {
+		t.Fatalf("prerelease runtime inventory: %#v", installed)
+	}
 	rows := comparisonRows(env, fixed, nil)
 	for _, row := range rows {
 		if row.name == "python" && row.status != "Drifted" {
@@ -302,17 +309,43 @@ func TestLegacyNormalizationReportsContradictoryRequests(t *testing.T) {
 			if !reflect.DeepEqual(identical.FingerprintLayers(), single.FingerprintLayers()) {
 				t.Fatal("identical repeats changed legacy identity")
 			}
-			if _, err := ReadPackageCondaYamlFromContents([]byte(fmt.Sprintf(tc.template, "3.13")), tc.filename, false); err == nil {
-				t.Fatal("contradictory requirements silently dropped")
+			// Legacy normalization keeps its historical identity; the
+			// contradiction is reported by comparison instead of load.
+			contradictory, err := ReadPackageCondaYamlFromContents([]byte(fmt.Sprintf(tc.template, "3.13")), tc.filename, false)
+			if err != nil {
+				t.Fatalf("legacy manifest no longer loads: %v", err)
+			}
+			if !reflect.DeepEqual(contradictory.FingerprintLayers(), single.FingerprintLayers()) {
+				t.Fatal("contradictory repeats changed legacy identity")
+			}
+			gold := dependencies{{Name: "python", Version: "3.12.9", Origin: "conda-forge"}, {Name: "demo", Version: "3.12", Origin: "pypi"}}
+			if _, same := contradictory.FromDependencies(gold); same {
+				t.Fatal("contradictory requirements verified as satisfied")
+			}
+			conflicts := 0
+			for _, row := range comparisonRows(contradictory, gold, nil) {
+				if row.status == "Conflict" {
+					conflicts++
+				}
+			}
+			if conflicts != 2 {
+				t.Fatalf("conflict rows = %d, want 2", conflicts)
 			}
 		})
 	}
+	// Legacy pip requests override Conda requests; they are not contradictory.
 	for _, tc := range []struct{ filename, body string }{
 		{"conda.yaml", "channels: [conda-forge]\ndependencies:\n- demo=1\n- pip: [demo==2]\n"},
 		{"package.yaml", "dependencies:\n  conda-forge: [demo=1]\n  pypi: [demo=2]\n"},
 	} {
-		if _, err := ReadPackageCondaYamlFromContents([]byte(tc.body), tc.filename, false); err == nil {
-			t.Errorf("%s: cross-source normalization error dropped", tc.filename)
+		env, err := ReadPackageCondaYamlFromContents([]byte(tc.body), tc.filename, false)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.filename, err)
+		}
+		for _, row := range comparisonRows(env, dependencies{{Name: "demo", Version: "2", Origin: "pypi"}}, nil) {
+			if row.status == "Conflict" {
+				t.Errorf("%s: cross-source override reported as conflict: %#v", tc.filename, row)
+			}
 		}
 	}
 }
@@ -426,5 +459,58 @@ func TestReviewFixesComparisonConstraintsAndLegacyCompat(t *testing.T) {
 	writeComparisonFixture(t, dir, "identity.yaml", "dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n  - provider: rattler\n    resolution-policy: stale-policy-digest\n    channels: [conda-forge]\n    packages: [python==3.12.9]\n")
 	if _, err := comparisonOutput(t, golden, filepath.Join(dir, "missing.yaml")); err != nil {
 		t.Fatalf("identity.yaml with stale resolution-policy failed: %v", err)
+	}
+}
+
+func TestLegacyUVNativeComparisonUsesUVProviders(t *testing.T) {
+	env, err := ReadPackageCondaYamlFromContents([]byte("dependencies:\n- python=3.12.9\n- uv=0.9.2\n- pip: [demo==1.0]\n"), "conda.yaml", false)
+	if err != nil || !env.IsUvNative() {
+		t.Fatalf("uv-native fixture: %v", err)
+	}
+	gold := dependencies{{Name: "python", Version: "3.12.9", Origin: "uv-runtime"}, {Name: "demo", Version: "1.0", Origin: "pypi"}}
+	rows := comparisonRows(env, gold, nil)
+	if len(rows) != 2 {
+		t.Fatalf("uv tool pin reported as a package: %#v", rows)
+	}
+	for _, row := range rows {
+		want := map[string]string{"python": "uv-runtime", "demo": "uv"}[row.name]
+		if row.provider != want || row.installedProvider != want || row.status != "Satisfied" {
+			t.Errorf("legacy uv-native row: %#v", row)
+		}
+	}
+	if !declaredDependenciesSatisfied(env, gold) {
+		t.Fatal("legacy uv-native inventory not verified")
+	}
+}
+
+func TestDependencyComparisonUnknownEvidenceIsNotDecisive(t *testing.T) {
+	// Without per-layer records, a Conda namesake is unproven, not Missing.
+	dir := t.TempDir()
+	golden := writeComparisonFixture(t, dir, "golden-ee.yaml", "- name: tzdata\n  version: 2024.1\n  origin: conda-forge\n")
+	writeComparisonFixture(t, dir, "identity.yaml", "dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n    - provider: rattler\n      channels: [conda-forge]\n      packages: [tzdata==2024.1]\n    - provider: uv\n      packages: [tzdata==2024.1]\n")
+	out, err := comparisonOutput(t, golden, filepath.Join(dir, "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "uv[1]") || strings.Contains(out, "Missing") {
+		t.Fatalf("unrecorded PyPI namesake:\n%s", out)
+	}
+	// An unevaluable marker neither satisfies nor conflicts.
+	env := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{
+		{Provider: "rattler", Packages: []string{"python==3.12.9"}},
+		{Provider: "uv", Packages: []string{"demo==1.0", `demo==2.0; python_version < "3"`}},
+	}}}
+	gold := dependencies{{Name: "python", Version: "3.12.9", Origin: "conda-forge"}, {Name: "demo", Version: "1.0", Origin: "pypi"}}
+	for _, row := range comparisonRows(env, gold, map[string]int{"demo": 1}) {
+		if row.name != "demo" {
+			continue
+		}
+		want := "Satisfied"
+		if row.constraint == "==2.0" {
+			want = "Unknown"
+		}
+		if row.status != want {
+			t.Errorf("%s%s status = %q, want %q", row.name, row.constraint, row.status, want)
+		}
 	}
 }

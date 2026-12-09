@@ -31,7 +31,7 @@ def prepare_no_pip_channel(channel, records, target):
 
 def prepare_activation_contract(channel, records, target):
     """A native-only namesake must compose with a distinct Python distribution."""
-    record = dict(name="provider-receipt", version="1", build="0", build_number=0,
+    record = dict(name="provider-receipt", version="1.0", build="0", build_number=0,
                   depends=[], subdir=target)
     windows = os.name == "nt"
     hook = "etc/conda/activate.d/provider-contract." + ("bat" if windows else "sh")
@@ -41,7 +41,7 @@ def prepare_activation_contract(channel, records, target):
     paths = dict(paths_version=1, paths=[dict(_path=name, path_type="hardlink",
                  size_in_bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
                  for name, body in files.items()])
-    archive = channel / target / "provider-receipt-1-0.tar.bz2"
+    archive = channel / target / "provider-receipt-1.0-0.tar.bz2"
     with tarfile.open(archive, "w:bz2") as tar:
         for name, body in {**files, "info/index.json": json.dumps(record).encode(),
                            "info/files": "".join(name + "\n" for name in files).encode(),
@@ -102,7 +102,7 @@ def main(helper, rcc_binary, cache, artifact=False):
                 for name, body in files.items():
                     wheel.writestr(name, body)
             manifest = root / "package.yaml"
-            packages = "python=3.12.15, zlib=1.3.2, provider-receipt=1" + (", pip=25.0.1" if owner_pip else "")
+            packages = "python=3.12.15, zlib=1.3.2, provider-receipt=1.0" + (", pip=25.0.1" if owner_pip else "")
             manifest.write_text(
                 "dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n"
                 f"    - provider: {conda}\n      channels: [local]\n      packages: [{packages}]\n"
@@ -158,8 +158,9 @@ print(json.dumps(dict(python=sys.executable, pythonVersion=platform.python_versi
             if not Path(runtime["python"]).resolve(strict=True).is_relative_to(prefix):
                 raise RuntimeError(f"staged Python launched an interpreter outside {prefix}")
             assert (runtime["pythonVersion"], runtime["pipVersion"], runtime["zlibVersion"]) == ("3.12.15", "25.0.1" if owner_pip else None, "1.3.2"), runtime
-            if "provider-receipt" not in (prefix / "golden-ee.yaml").read_text():
-                raise RuntimeError(f"{conda}->{pypi}: wheel absent from environment inventory")
+            golden_text = (prefix / "golden-ee.yaml").read_text()
+            if "name: provider-receipt" not in golden_text or golden_text.count("name: provider-receipt") < 2 or "origin: pypi" not in golden_text:
+                raise RuntimeError(f"{conda}->{pypi}: same-version Conda and PyPI namesake entries missing from environment inventory")
             owner_dists = json.loads((prefix / "rcc-provider-pypi-layer-0.json").read_text())
             layer_dists = json.loads((prefix / "rcc-provider-pypi-layer-1.json").read_text())
             if ("pip" in owner_dists) != owner_pip or layer_dists != ["provider-receipt"]:

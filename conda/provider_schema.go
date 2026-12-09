@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/joshyorko/rcc/blobs"
 	"gopkg.in/yaml.v2"
 )
 
@@ -297,11 +296,6 @@ func (p *providerPlanYaml) validate() error {
 			}
 		}
 		if provider == "uv-runtime" {
-			if l.ToolLock == nil && l.Version == "" {
-				if _, _, _, ok := blobs.ProviderDefaultInfo("uv"); !ok {
-					return fmt.Errorf("uv-runtime requires a tool-lock or an embedded default")
-				}
-			}
 			if len(l.Channels) != 0 || len(l.Packages) != 1 || !strings.HasPrefix(l.Packages[0], "python=") || !exactUvVersion.MatchString(strings.TrimPrefix(l.Packages[0], "python=")) {
 				return fmt.Errorf("uv-runtime owns exactly one pinned python=X.Y.Z and accepts no channels")
 			}

@@ -76,6 +76,14 @@ func TestActivationPathsFollowConsumerPrefix(t *testing.T) {
 	if env["UNRELATED"] != "/producer/space-other" || env["MARKER"] != "ready" {
 		t.Fatalf("unrelated value changed: %v", env)
 	}
+	winURI := rebaseActivationEnvironmentValue(`file:///C:/Producer/Space/wheels;file:///c:/producer/space/share`, `C:\Producer\Space`, `D:\Consumer\Space`)
+	if winURI != `file:///D:/Consumer/Space/wheels;file:///D:/Consumer/Space/share` {
+		t.Fatalf("Windows file URI did not rebase: %q", winURI)
+	}
+	macAlias := rebaseActivationEnvironmentValue(`/private/var/folders/producer/space/lib`, `/var/folders/producer/space`, `/consumer/space`)
+	if macAlias != `/consumer/space/lib` {
+		t.Fatalf("macOS /private alias did not rebase: %q", macAlias)
+	}
 }
 
 func TestProviderRepeatedRequirements(t *testing.T) {

@@ -1,7 +1,6 @@
 package conda
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -77,17 +76,45 @@ func dependencyRequests(env *Environment) []dependencyRequest {
 			}
 		}
 	} else {
-		for _, dep := range env.Conda {
-			push(dep.Original, "micromamba", false)
+		conda, pip := env.requestedConda(), env.requestedPip()
+		condaProvider, pipProvider := legacyProviders(env)
+		for _, dep := range conda {
+			// The uv tool pin selects the installer; it is not a package.
+			if env.IsUvNative() && dep.Match("uv") {
+				continue
+			}
+			push(dep.Original, condaProvider, false)
 		}
-		for _, dep := range env.Pip {
-			push(dep.Original, "pip", true)
+		for _, dep := range pip {
+			push(dep.Original, pipProvider, true)
 		}
 	}
 	return requests
 }
 
+func legacyProviders(env *Environment) (string, string) {
+	if env.IsUvNative() {
+		return "uv-runtime", "uv"
+	}
+	return "micromamba", "pip"
+}
+
 func sameRequestedPackage(a, b dependencyRequest) bool { return a.name == b.name && a.pypi == b.pypi }
+
+// conflictingRequests reports whether the requests that apply on this
+// platform for the same package admit no common version.
+func conflictingRequests(requests []dependencyRequest, request dependencyRequest) bool {
+	var interval diagnosticInterval
+	for _, other := range requests {
+		if !other.skipped && !other.unknownMarker && sameRequestedPackage(request, other) {
+			addition := interval
+			if addDiagnosticConstraints(&addition, other.constraint, other.pypi) {
+				interval = addition
+			}
+		}
+	}
+	return interval.empty()
+}
 
 func comparisonRows(env *Environment, gold dependencies, owners map[string]int) []dependencyComparison {
 	requests := dependencyRequests(env)
@@ -95,10 +122,11 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 	var rows []dependencyComparison
 	installedProvider := func(dep *dependency) string {
 		if env.ProviderPlan == nil {
+			condaProvider, pipProvider := legacyProviders(env)
 			if dep.Origin == "pypi" {
-				return "pip"
+				return pipProvider
 			}
-			return "micromamba"
+			return condaProvider
 		}
 		if dep.Origin != "pypi" {
 			return env.ProviderPlan.Layers[0].Provider + "[0]"
@@ -153,7 +181,7 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 			} else {
 				row.installedProvider = installedProvider(row.installed)
 			}
-			if unprovenCondaFallback {
+			if unprovenCondaFallback || request.unknownMarker {
 				row.status = "Unknown"
 			} else {
 				satisfied, known := diagnosticSatisfaction(request.constraint, row.installed.Version, request.pypi)
@@ -166,16 +194,7 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 				}
 			}
 		}
-		var interval diagnosticInterval
-		for _, other := range requests {
-			if !other.skipped && sameRequestedPackage(request, other) {
-				addition := interval
-				if addDiagnosticConstraints(&addition, other.constraint, other.pypi) {
-					interval = addition
-				}
-			}
-		}
-		if interval.empty() {
+		if !request.unknownMarker && conflictingRequests(requests, request) {
 			row.status = "Conflict"
 		}
 		rows = append(rows, row)
@@ -198,28 +217,9 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 }
 
 func showRequestedDependencies(goldenfile string, env *Environment, gold dependencies) error {
-	owners := make(map[string]int)
-	if env.ProviderPlan != nil {
-		for index := range env.ProviderPlan.Layers {
-			body, err := os.ReadFile(providerLayerInventoryPath(filepath.Dir(goldenfile), index))
-			if os.IsNotExist(err) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			var names []string
-			if err := json.Unmarshal(body, &names); err != nil {
-				return err
-			}
-			for _, name := range names {
-				name = providerPackageName(name)
-				if previous, exists := owners[name]; exists && previous != index {
-					return fmt.Errorf("multiple provider layers claim %q", name)
-				}
-				owners[name] = index
-			}
-		}
+	owners, err := loadProviderPyPIOwners(filepath.Dir(goldenfile), env)
+	if err != nil {
+		return err
 	}
 	rows := comparisonRows(env, gold, owners)
 	if uvRuntimeMissingInventory(goldenfile, env, gold) {
@@ -275,7 +275,7 @@ func uvRuntimeMissingInventory(goldenfile string, env *Environment, gold depende
 }
 
 func declaredDependenciesSatisfied(env *Environment, fixed dependencies) bool {
-	prePRUVRuntime := env.ProviderPlan != nil && len(env.ProviderPlan.Layers) > 0 && env.ProviderPlan.Layers[0].Provider == "uv-runtime"
+	prePRUVRuntime := env.IsUvNative() || (env.ProviderPlan != nil && len(env.ProviderPlan.Layers) > 0 && env.ProviderPlan.Layers[0].Provider == "uv-runtime")
 	if prePRUVRuntime {
 		_, hasPython := fixed.Lookup("python", false)
 		prePRUVRuntime = !hasPython
@@ -409,16 +409,7 @@ func (it *Environment) diagnoseProviderDependencies(target *common.DiagnosticSta
 		key := fmt.Sprintf("%t:%s", request.pypi, request.name)
 		if !seen[key] {
 			seen[key] = true
-			var interval diagnosticInterval
-			for _, other := range requests {
-				if sameRequestedPackage(request, other) {
-					candidate := interval
-					if addDiagnosticConstraints(&candidate, other.constraint, other.pypi) {
-						interval = candidate
-					}
-				}
-			}
-			if interval.empty() {
+			if conflictingRequests(requests, request) {
 				diagnose.Fail(0, "", "Conflicting provider requirements for %q.", request.name)
 			}
 		}

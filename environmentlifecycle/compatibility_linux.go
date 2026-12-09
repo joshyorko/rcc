@@ -4,6 +4,7 @@ package environmentlifecycle
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"debug/elf"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/joshyorko/rcc/conda"
@@ -58,14 +60,55 @@ func platformCompatibilityRequirements(root string, platform environmentartifact
 	}, environmentartifact.CPURequirements{Architecture: platform.Arch, RequiredFeatures: features}, nil
 }
 
+// linuxELFObject is the loader-visible dynamic metadata of one bundled ELF.
+// Search directories are expanded and limited to the environment root.
+type linuxELFObject struct {
+	path, origin   string
+	needed         []string
+	rpath, runpath []string
+	hasRunpath     bool
+	program        bool
+	root           bool
+}
+
+// linuxNativeRequirements reports the libraries the host must provide. A
+// library counts as bundled only when the glibc search order of the importing
+// object reaches a usable ELF inside the environment. Objects without RUNPATH
+// that are not programs may also use the RPATH shared by every program that
+// can load environment objects; with no such program, nothing is inherited.
 func linuxNativeRequirements(root string) ([]string, string, error) {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
-	recordedLibraryPath := []string{}
+	inside := func(directory string) (string, bool) {
+		if !filepath.IsAbs(directory) {
+			return "", false
+		}
+		resolved, err := filepath.EvalSymlinks(directory)
+		if err != nil || !linuxPathWithin(root, resolved) {
+			return "", false
+		}
+		return resolved, true
+	}
+	// Empty, relative and other dynamic-string entries depend on the process,
+	// and host directories are not evidence about the artifact.
+	expand := func(origin string, values []string) []string {
+		var result []string
+		for _, value := range values {
+			for _, directory := range strings.Split(value, ":") {
+				if expanded, ok := linuxExpandOrigin(directory, origin); ok {
+					if resolved, ok := inside(expanded); ok {
+						result = append(result, resolved)
+					}
+				}
+			}
+		}
+		return result
+	}
+	var recorded []string
 	for _, entry := range conda.LoadActivationEnvironment(root) {
 		if name, value, found := strings.Cut(entry, "="); found && name == "LD_LIBRARY_PATH" {
-			recordedLibraryPath = splitLinuxLDLibraryPath(value)
+			recorded = expand("", []string{strings.ReplaceAll(value, ";", ":")})
 		}
 	}
 	var candidates []string
@@ -80,29 +123,23 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 	}); err != nil {
 		return nil, "", err
 	}
-	required := make(map[string]struct{})
+	resolver := linuxResolver{root: root, inside: inside}
+	var objects []linuxELFObject
 	maximumGLIBC := ""
 	for _, path := range candidates {
 		file, err := elf.Open(path)
 		if err != nil {
 			continue
 		}
-		imports, importErr := linuxELFDynamicStrings(file, elf.DT_NEEDED)
-		if importErr != nil {
-			_ = file.Close()
-			return nil, "", fmt.Errorf("inspect ELF imports %s: %w", path, importErr)
-		}
-		for _, library := range imports {
-			bundled, resolveErr := linuxBundledLibrary(root, path, file, library, recordedLibraryPath)
-			if resolveErr != nil {
-				_ = file.Close()
-				return nil, "", resolveErr
-			}
-			if !bundled {
-				required[library] = struct{}{}
-			}
+		object, err := linuxInspectELF(file, path, expand)
+		if err == nil && object.program {
+			object.root, err = resolver.isRoot(file, object, recorded)
 		}
 		_ = file.Close()
+		if err != nil {
+			return nil, "", err
+		}
+		objects = append(objects, object)
 		content, readErr := os.ReadFile(path)
 		if readErr == nil {
 			for _, match := range glibcVersionPattern.FindAllSubmatch(content, -1) {
@@ -113,26 +150,129 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 			}
 		}
 	}
+	var rootRPaths [][]string
+	for _, object := range objects {
+		if !object.root {
+			continue
+		}
+		var own []string
+		if !object.hasRunpath {
+			own = object.rpath
+		}
+		if !slices.ContainsFunc(rootRPaths, func(existing []string) bool { return slices.Equal(existing, own) }) {
+			rootRPaths = append(rootRPaths, own)
+		}
+	}
+	required := make(map[string]struct{})
+	for _, object := range objects {
+		if len(object.needed) == 0 {
+			continue
+		}
+		var searches [][]string
+		if !object.hasRunpath && !object.program && len(rootRPaths) > 0 {
+			for _, inherited := range rootRPaths {
+				search := append([]string{}, object.rpath...)
+				search = append(search, inherited...)
+				search = append(search, recorded...)
+				searches = append(searches, search)
+			}
+		} else {
+			var search []string
+			if !object.hasRunpath {
+				search = append(search, object.rpath...)
+			}
+			search = append(append(search, recorded...), object.runpath...)
+			searches = [][]string{search}
+		}
+		file, err := elf.Open(object.path)
+		if err != nil {
+			return nil, "", fmt.Errorf("inspect ELF %s: %w", object.path, err)
+		}
+		for _, library := range object.needed {
+			bundled := true
+			for _, search := range searches {
+				ok, err := resolver.resolve(file, object, library, search)
+				if err != nil {
+					_ = file.Close()
+					return nil, "", err
+				}
+				if !ok {
+					bundled = false
+				}
+			}
+			if !bundled {
+				required[library] = struct{}{}
+			}
+		}
+		_ = file.Close()
+	}
 	return canonicalStrings(required), maximumGLIBC, nil
 }
 
-func linuxELFDynamicStrings(file *elf.File, tag elf.DynTag) ([]string, error) {
-	values, err := file.DynString(tag)
-	if err == nil {
-		return values, nil
+func linuxInspectELF(file *elf.File, path string, expand func(string, []string) []string) (linuxELFObject, error) {
+	origin := filepath.Dir(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		origin = filepath.Dir(resolved)
 	}
-	var dynamicProg *elf.Prog
+	object := linuxELFObject{path: path, origin: origin}
+	dynamic, err := linuxELFDynamic(file)
+	if err != nil {
+		return object, fmt.Errorf("inspect ELF dynamic table %s: %w", path, err)
+	}
+	object.needed = dynamic[elf.DT_NEEDED]
+	object.rpath = expand(origin, dynamic[elf.DT_RPATH])
+	object.runpath = expand(origin, dynamic[elf.DT_RUNPATH])
+	object.hasRunpath = len(dynamic[elf.DT_RUNPATH]) > 0
+	for _, prog := range file.Progs {
+		object.program = object.program || prog.Type == elf.PT_INTERP
+	}
+	return object, nil
+}
+
+// linuxELFDynamic reads DT_NEEDED, DT_RPATH and DT_RUNPATH from PT_DYNAMIC,
+// the table the loader uses. Section headers may be stripped or stale.
+// linuxELFReadVirtual reads file-backed memory as the loader maps it; a range
+// may span adjacent PT_LOAD segments, as patchelf commonly produces.
+func linuxELFReadVirtual(file *elf.File, address, size uint64) ([]byte, error) {
+	if size == 0 || address+size < address {
+		return nil, fmt.Errorf("dynamic string table is not loadable")
+	}
+	loads := slices.DeleteFunc(slices.Clone(file.Progs), func(prog *elf.Prog) bool { return prog.Type != elf.PT_LOAD })
+	slices.SortFunc(loads, func(a, b *elf.Prog) int { return cmp.Compare(a.Vaddr, b.Vaddr) })
+	result := make([]byte, size)
+	next := address
+	for _, prog := range loads {
+		start, end := max(address, prog.Vaddr), min(address+size, prog.Vaddr+prog.Filesz)
+		if start >= end {
+			continue
+		}
+		if start != next {
+			break
+		}
+		if _, err := prog.ReadAt(result[start-address:end-address], int64(start-prog.Vaddr)); err != nil {
+			return nil, err
+		}
+		next = end
+	}
+	if next != address+size {
+		return nil, fmt.Errorf("dynamic string table is not loadable")
+	}
+	return result, nil
+}
+
+func linuxELFDynamic(file *elf.File) (map[elf.DynTag][]string, error) {
+	var dynamic *elf.Prog
 	for _, prog := range file.Progs {
 		if prog.Type == elf.PT_DYNAMIC {
-			dynamicProg = prog
+			dynamic = prog
 			break
 		}
 	}
-	if dynamicProg == nil {
-		return nil, err
+	if dynamic == nil {
+		return nil, nil
 	}
-	raw, readErr := io.ReadAll(dynamicProg.Open())
-	if readErr != nil {
+	raw, err := io.ReadAll(dynamic.Open())
+	if err != nil {
 		return nil, err
 	}
 	entrySize := 16
@@ -140,181 +280,152 @@ func linuxELFDynamicStrings(file *elf.File, tag elf.DynTag) ([]string, error) {
 		entrySize = 8
 	}
 	var strtabAddr, strtabSize uint64
-	var offsets []uint64
+	type reference struct {
+		tag    elf.DynTag
+		offset uint64
+	}
+	var references []reference
 	for pos := 0; pos+entrySize <= len(raw); pos += entrySize {
-		var entryTag int64
-		var entryVal uint64
+		var tag elf.DynTag
+		var value uint64
 		if file.Class == elf.ELFCLASS32 {
-			entryTag = int64(int32(file.ByteOrder.Uint32(raw[pos : pos+4])))
-			entryVal = uint64(file.ByteOrder.Uint32(raw[pos+4 : pos+8]))
+			tag = elf.DynTag(int32(file.ByteOrder.Uint32(raw[pos : pos+4])))
+			value = uint64(file.ByteOrder.Uint32(raw[pos+4 : pos+8]))
 		} else {
-			entryTag = int64(file.ByteOrder.Uint64(raw[pos : pos+8]))
-			entryVal = file.ByteOrder.Uint64(raw[pos+8 : pos+16])
+			tag = elf.DynTag(int64(file.ByteOrder.Uint64(raw[pos : pos+8])))
+			value = file.ByteOrder.Uint64(raw[pos+8 : pos+16])
 		}
-		switch elf.DynTag(entryTag) {
+		switch tag {
 		case elf.DT_NULL:
 			pos = len(raw)
 		case elf.DT_STRTAB:
-			strtabAddr = entryVal
+			strtabAddr = value
 		case elf.DT_STRSZ:
-			strtabSize = entryVal
-		case tag:
-			offsets = append(offsets, entryVal)
+			strtabSize = value
+		case elf.DT_NEEDED, elf.DT_RPATH, elf.DT_RUNPATH:
+			references = append(references, reference{tag, value})
 		}
 	}
-	if len(offsets) == 0 {
+	if len(references) == 0 {
 		return nil, nil
 	}
-	if strtabSize == 0 {
+	strtab, err := linuxELFReadVirtual(file, strtabAddr, strtabSize)
+	if err != nil {
 		return nil, err
 	}
-	var strtab []byte
-	for _, prog := range file.Progs {
-		if prog.Type != elf.PT_LOAD || strtabAddr < prog.Vaddr || strtabAddr+strtabSize > prog.Vaddr+prog.Filesz {
-			continue
+	result := make(map[elf.DynTag][]string)
+	for _, entry := range references {
+		if entry.offset >= uint64(len(strtab)) {
+			return nil, fmt.Errorf("dynamic string offset %d is outside the string table", entry.offset)
 		}
-		buf := make([]byte, strtabSize)
-		if _, readAtErr := prog.ReadAt(buf, int64(strtabAddr-prog.Vaddr)); readAtErr != nil {
-			return nil, err
-		}
-		strtab = buf
-		break
-	}
-	if strtab == nil {
-		return nil, err
-	}
-	result := make([]string, 0, len(offsets))
-	for _, offset := range offsets {
-		if offset >= uint64(len(strtab)) {
-			return nil, err
-		}
-		tail := strtab[offset:]
+		tail := strtab[entry.offset:]
 		end := bytes.IndexByte(tail, 0)
 		if end < 0 {
-			return nil, err
+			return nil, fmt.Errorf("unterminated dynamic string")
 		}
-		result = append(result, string(tail[:end]))
+		result[entry.tag] = append(result[entry.tag], string(tail[:end]))
 	}
 	return result, nil
 }
 
-func linuxBundledLibrary(root, path string, importer *elf.File, library string, recordedLibraryPath []string) (bool, error) {
-	var paths []string
-	direct := strings.Contains(library, "/")
-	if direct {
-		paths = []string{library}
-	} else {
-		originDir := filepath.Dir(path)
-		if resolvedPath, err := filepath.EvalSymlinks(path); err == nil && linuxPathWithin(root, resolvedPath) {
-			originDir = filepath.Dir(resolvedPath)
-		}
-		expand := func(values []string) []string {
-			var result []string
-			for _, value := range values {
-				for _, directory := range filepath.SplitList(value) {
-					directory = linuxOriginPattern.ReplaceAllStringFunc(directory, func(string) string { return originDir })
-					result = append(result, directory)
-				}
-				if value == "" {
-					result = append(result, "")
-				}
-			}
-			return result
-		}
-		runpath, err := linuxELFDynamicStrings(importer, elf.DT_RUNPATH)
-		if err != nil {
-			return false, err
-		}
-		if len(runpath) == 0 {
-			rpath, err := linuxELFDynamicStrings(importer, elf.DT_RPATH)
-			if err != nil {
-				return false, err
-			}
-			paths = append(paths, expand(rpath)...)
-		}
-		paths = append(paths, recordedLibraryPath...)
-		paths = append(paths, expand(runpath)...)
+// linuxExpandOrigin substitutes $ORIGIN; an empty origin admits no tokens.
+func linuxExpandOrigin(value, origin string) (string, bool) {
+	if strings.Contains(linuxOriginPattern.ReplaceAllLiteralString(value, ""), "$") || (origin == "" && strings.Contains(value, "$")) {
+		return "", false
 	}
-	for _, search := range paths {
-		// Empty/relative paths depend on the task working directory; an unknown
-		// earlier search entry can shadow a later artifact-owned library.
-		if search == "" || !filepath.IsAbs(search) || strings.Contains(search, "$") {
-			return false, nil
-		}
-		candidate := search
-		if !direct {
-			candidate = strings.TrimRight(search, "/") + "/" + library
-		}
-		info, err := os.Stat(candidate)
-		if os.IsNotExist(err) {
-			if direct {
-				if !linuxPathWithin(root, filepath.Clean(candidate)) {
-					return false, nil
-				}
-				continue
-			}
-			resolvedSearch, searchErr := filepath.EvalSymlinks(search)
-			if searchErr == nil {
-				if !linuxPathWithin(root, resolvedSearch) {
-					return false, nil
-				}
-				continue
-			}
-			if !os.IsNotExist(searchErr) {
-				return false, searchErr
-			}
-			if !linuxPathWithin(root, filepath.Clean(search)) {
-				return false, nil
-			}
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		resolved, err := filepath.EvalSymlinks(candidate)
-		if err != nil {
-			return false, err
-		}
-		if !linuxPathWithin(root, resolved) {
-			return false, nil
-		}
-		if !info.Mode().IsRegular() {
-			return false, fmt.Errorf("bundled ELF dependency %s from %s is not a regular file", candidate, path)
-		}
-		provider, err := elf.Open(candidate)
-		if err != nil {
-			return false, fmt.Errorf("inspect bundled ELF dependency %s from %s: %w", candidate, path, err)
-		}
-		// The native loader skips wrong-class or wrong-machine candidates and keeps
-		// looking; their presence does not shadow a later native library.
-		if importer.Class != provider.Class || importer.Machine != provider.Machine {
-			_ = provider.Close()
-			continue
-		}
-		err = linuxLibraryABI(importer, provider, library)
-		_ = provider.Close()
-		if err != nil {
-			return false, fmt.Errorf("incompatible bundled ELF dependency %s from %s: %w", candidate, path, err)
-		}
+	return linuxOriginPattern.ReplaceAllLiteralString(value, origin), true
+}
+
+type linuxResolver struct {
+	root   string
+	inside func(string) (string, bool)
+}
+
+// isRoot reports whether a program can bring environment objects into its
+// process: it must be executable and either dlopen or link an environment
+// library through its own search path.
+func (it linuxResolver) isRoot(file *elf.File, object linuxELFObject, recorded []string) (bool, error) {
+	info, err := os.Stat(object.path)
+	if err != nil || info.Mode()&0o111 == 0 {
+		return false, err
+	}
+	symbols, err := file.ImportedSymbols()
+	if err != nil {
 		return true, nil
+	}
+	for _, symbol := range symbols {
+		if symbol.Name == "dlopen" || symbol.Name == "dlmopen" {
+			return true, nil
+		}
+	}
+	var search []string
+	if !object.hasRunpath {
+		search = object.rpath
+	}
+	search = append(append(append([]string{}, search...), recorded...), object.runpath...)
+	for _, library := range object.needed {
+		if bundled, err := it.resolve(file, object, library, search); err == nil && bundled {
+			return true, nil
+		}
 	}
 	return false, nil
 }
 
-func splitLinuxLDLibraryPath(value string) []string {
-	if value == "" {
-		return nil
+// resolve follows the loader: the first candidate of the importer's class and
+// machine decides. A candidate the loader would reject fails publication.
+func (it linuxResolver) resolve(importer *elf.File, object linuxELFObject, library string, search []string) (bool, error) {
+	if strings.Contains(library, "/") {
+		candidate, ok := linuxExpandOrigin(library, object.origin)
+		if directory, inside := it.inside(filepath.Dir(candidate)); ok && inside {
+			bundled, found, err := it.provides(importer, filepath.Join(directory, filepath.Base(candidate)), library)
+			if err != nil || (found && bundled) {
+				return bundled, err
+			}
+		}
+		return false, fmt.Errorf("ELF %s requires %s, which the environment does not contain", object.path, library)
 	}
-	var result []string
-	start := 0
-	for i := 0; i < len(value); i++ {
-		if value[i] == ':' || value[i] == ';' {
-			result = append(result, value[start:i])
-			start = i + 1
+	for _, directory := range search {
+		bundled, found, err := it.provides(importer, filepath.Join(directory, library), library)
+		if err != nil || found {
+			return bundled, err
 		}
 	}
-	result = append(result, value[start:])
-	return result
+	return false, nil
+}
+
+// provides reports whether candidate ends the search (found) and whether it
+// is a usable environment library (bundled).
+func (it linuxResolver) provides(importer *elf.File, candidate, library string) (bundled, found bool, err error) {
+	info, err := os.Stat(candidate)
+	if os.IsNotExist(err) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return false, false, err
+	}
+	if !linuxPathWithin(it.root, resolved) {
+		return false, true, nil
+	}
+	if !info.Mode().IsRegular() {
+		return false, false, fmt.Errorf("bundled ELF dependency %s is not a regular file", candidate)
+	}
+	provider, err := elf.Open(candidate)
+	if err != nil {
+		return false, false, fmt.Errorf("inspect bundled ELF dependency %s: %w", candidate, err)
+	}
+	defer func() { _ = provider.Close() }()
+	// The loader skips wrong-class or wrong-machine candidates and keeps looking.
+	if importer.Class != provider.Class || importer.Machine != provider.Machine {
+		return false, false, nil
+	}
+	if err := linuxLibraryABI(importer, provider, library); err != nil {
+		return false, false, fmt.Errorf("incompatible bundled ELF dependency %s: %w", candidate, err)
+	}
+	return true, true, nil
 }
 
 func linuxPathWithin(root, path string) bool {

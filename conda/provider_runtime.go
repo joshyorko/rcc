@@ -20,14 +20,20 @@ func providerLayerPinStatus(layer ProviderLayer) string {
 	return "release default"
 }
 
+// isEmbeddedProviderDefault reports whether version names the tool this
+// build embeds as its release default.
+func isEmbeddedProviderDefault(tool, version string) bool {
+	embedded, _, _, ok := blobs.ProviderDefaultInfo(tool)
+	return ok && strings.TrimPrefix(embedded, "v") == strings.TrimPrefix(version, "v")
+}
+
 func providerInput(content []byte) (string, error) {
 	return providerInputNamed("rcc-provider-*", content)
 }
 
 func selectedProviderUV(layer ProviderLayer, prefix string) (string, error) {
-	version, _, _, hasDefault := blobs.ProviderDefaultInfo("uv")
 	isUVRuntimePrefix := pathlib.IsFile(filepath.Join(prefix, ".rcc_uv_prefix")) || pathlib.IsFile(filepath.Join(prefix, "pyvenv.cfg"))
-	if layer.ToolLock != nil || isUVRuntimePrefix || (hasDefault && strings.TrimPrefix(version, "v") == layer.Version) {
+	if layer.ToolLock != nil || isUVRuntimePrefix || isEmbeddedProviderDefault("uv", layer.Version) {
 		return providerExecutable(layer)
 	}
 	uv, ok := FindUv(prefix)
