@@ -85,7 +85,10 @@ unresolved requirements. It is not a claim that every listed library exists.
 Builder-process `LD_LIBRARY_PATH`, relative or empty search directories, unknown
 loader tokens, and external search paths are not proof of internal resolution.
 For objects without a known static loading chain, RCC checks possible plugin
-loads using the inherited search paths of observed `dlopen` callers. If no
+loads using the inherited search paths of observed `dlopen` callers. A
+plugin's declared closure is checked independently. The inventory cannot
+infer which already-loaded libraries an application-selected plugin will
+reuse without knowing its actual caller. If no
 caller is identified, it checks their own search paths and recorded activation.
 The inventory is scoped to processes launched from the artifact's own executable
 roots and does not cover host executables loading prefix libraries, running

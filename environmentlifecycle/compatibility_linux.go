@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -372,6 +371,10 @@ type linuxLoad struct {
 	inherited []string
 }
 
+func newLinuxNamespace() linuxNamespace {
+	return linuxNamespace{names: make(map[string]string), files: make(map[string]bool)}
+}
+
 type linuxNamespace struct {
 	names map[string]string // DT_NEEDED names and SONAMEs already selected in this process
 	files map[string]bool   // resolved paths, to terminate cycles and coalesce symlinks
@@ -380,7 +383,7 @@ type linuxNamespace struct {
 func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 	type caller struct {
 		inherited []string
-		process   linuxNamespace
+		linked    map[string]bool
 	}
 	var callers []caller
 	linked := make(map[string]bool)
@@ -388,7 +391,7 @@ func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 		if !program.program {
 			continue
 		}
-		process := linuxNamespace{map[string]string{}, map[string]bool{}}
+		process := newLinuxNamespace()
 		var paths [][]string
 		collect := func(o linuxELFObject, inherited []string) {
 			linked[o.realPath] = true
@@ -405,22 +408,28 @@ func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 		}
 		if info.Mode()&0111 != 0 {
 			for _, dirs := range paths {
-				callers = append(callers, caller{dirs, process})
+				callers = append(callers, caller{dirs, process.files})
 			}
 		}
 	}
 	if len(callers) == 0 {
-		callers = append(callers, caller{nil, linuxNamespace{map[string]string{}, map[string]bool{}}})
+		callers = append(callers, caller{nil, linked})
 	}
-	// No static edge identifies a plugin's caller. Test it under the possible
-	// dlopen contexts without leaking its loads into the next plugin's process.
+	// A dlopen import identifies a possible search path, but DT_NEEDED does
+	// not identify which plugin that process opens. Check the plugin's own
+	// closure under each such path; preloaded SONAME bindings belong only
+	// to a proven process, not to unrelated plugins in the artifact.
 	for _, o := range objects {
-		if linked[o.realPath] || o.program || len(o.needed) == 0 {
+		if o.program || len(o.needed) == 0 {
 			continue
 		}
+		var checked [][]string
 		for _, c := range callers {
-			process := linuxNamespace{maps.Clone(c.process.names), maps.Clone(c.process.files)}
-			if err := it.walk(linuxLoad{o, c.inherited}, process, nil); err != nil {
+			if c.linked[o.realPath] || slices.ContainsFunc(checked, func(dirs []string) bool { return slices.Equal(dirs, c.inherited) }) {
+				continue
+			}
+			checked = append(checked, c.inherited)
+			if err := it.walk(linuxLoad{o, c.inherited}, newLinuxNamespace(), nil); err != nil {
 				return err
 			}
 		}
@@ -457,33 +466,29 @@ func (it *linuxResolver) walk(first linuxLoad, process linuxNamespace, visit fun
 			return err
 		}
 		for _, lib := range o.needed {
+			// Expand direct paths in the requesting object's origin. Identical
+			// literal $ORIGIN references can name different physical libraries.
+			direct := strings.Contains(lib, "/")
 			path, known := process.names[lib]
-			if known && path != "" {
-				_, _, err = it.provides(importer, o, path, lib)
-			} else if !known {
+			if direct || !known {
 				path, err = it.resolve(importer, o, lib, search)
+			} else if path != "" {
+				_, _, err = it.provides(importer, o, path, lib)
 			}
 			if err != nil {
 				break
 			}
-			process.names[lib] = path
+			if !direct {
+				process.names[lib] = path
+			}
 			if path == "" {
 				it.required[lib] = struct{}{}
 				continue
 			}
-			child, ok := it.objects[path]
-			if !ok {
-				var f *elf.File
-				f, err = elf.Open(path)
-				if err != nil {
-					break
-				}
-				child, err = linuxInspectELF(f, path, it.expand)
-				_ = f.Close()
-				if err != nil {
-					break
-				}
-				it.objects[path] = child
+			child, loadErr := it.objectAt(path)
+			if loadErr != nil {
+				err = loadErr
+				break
 			}
 			if process.files[child.realPath] {
 				continue
@@ -502,6 +507,23 @@ func (it *linuxResolver) walk(first linuxLoad, process linuxNamespace, visit fun
 		}
 	}
 	return nil
+}
+
+// Direct DT_NEEDED paths can spell a previously scanned file through an alias.
+func (it *linuxResolver) objectAt(path string) (linuxELFObject, error) {
+	if o, ok := it.objects[path]; ok {
+		return o, nil
+	}
+	file, err := elf.Open(path)
+	if err != nil {
+		return linuxELFObject{}, err
+	}
+	defer func() { _ = file.Close() }()
+	o, err := linuxInspectELF(file, path, it.expand)
+	if err == nil {
+		it.objects[path] = o
+	}
+	return o, err
 }
 
 // resolve follows the loader: the first candidate of the importer's class and
