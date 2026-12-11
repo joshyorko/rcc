@@ -44,6 +44,56 @@ producer kernel is not itself a requirement, so an artifact built on (for
 example) Linux `7.1.8` can be acquired by a supported worker on Linux `5.14`
 when its other recorded requirements are satisfied.
 
+RCC reads Linux library dependencies and search paths from each ELF object's
+`PT_DYNAMIC` table. It follows `DT_NEEDED` in order from each executable, with
+a separate set of loaded libraries for each process. Two programs can therefore
+use different versions of a private library with the same name.
+
+For an import without `DT_RUNPATH`, RCC searches the importer's `DT_RPATH`
+and then its loaders' inherited RPATHs, nearest first. Recorded
+`LD_LIBRARY_PATH` follows. If the importer has RUNPATH, it uses the recorded
+activation paths and then its own RUNPATH for direct imports. RUNPATH is never
+passed to a child. When a library is already loaded under the requested name,
+subsequent imports check that selected copy against their version requirements.
+
+An earlier external or process-dependent directory can shadow a later bundled
+library. In that case the library stays on the host requirements list.
+`$ORIGIN` and `${ORIGIN}` use the resolved executable path for a program and
+the opened filename for a shared object, including a shared-object symlink.
+Only case-sensitive paths resolving to regular ELF shared objects
+inside the artifact count as internally satisfied; an unrelated matching
+basename or a SONAME without a discoverable file does not. Internal symlinks
+are supported. Wrong-class or wrong-machine ELF candidates are skipped so a
+later native candidate can resolve.
+Selected internal objects must match ELF class, byte order, and machine, and
+provide non-weak GNU symbol versions requested by the importer. A selected
+invalid or incompatible bundled object, or a direct path `DT_NEEDED` entry that
+does not resolve inside the artifact, rejects metadata collection rather than
+claiming that a host library could repair it.
+A sectionless importer can declare GNU version requirements in its dynamic
+table. If those requirements name a selected bundled library and RCC cannot
+verify its versions, publication fails. A matching library can therefore
+require section metadata to pass publication.
+These structural and version checks do not prove that every required symbol is
+exported. Unversioned ELF imports do not identify their providing library; their
+resolution can also depend on the executable or global loader scope.
+
+Imports without proven internal resolution remain in `os.requiredLibraries`.
+Workers check these names against their independently collected host-library
+inventory; the list can therefore include both legitimate host prerequisites and
+unresolved requirements. It is not a claim that every listed library exists.
+Builder-process `LD_LIBRARY_PATH`, relative or empty search directories, unknown
+loader tokens, and external search paths are not proof of internal resolution.
+For objects without a known static loading chain, RCC checks possible plugin
+loads using the inherited search paths of observed `dlopen` callers. If no
+caller is identified, it checks their own search paths and recorded activation.
+The inventory is scoped to processes launched from the artifact's own executable
+roots and does not cover host executables loading prefix libraries, running
+non-executable files explicitly through `ld.so`, dynamic `dlopen` paths from
+environment variables, symbol interposition, or arbitrary launch wrappers. Host
+library checks remain name-based; they do not certify each host library's symbol
+ABI.
+
 Architecture, native-only translation policy, libc family/version, required
 shared libraries, CPU features, filesystem capabilities, Python identity, and
 relocation version remain fail-closed compatibility checks.
