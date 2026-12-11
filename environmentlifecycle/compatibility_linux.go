@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/joshyorko/rcc/conda"
 	"github.com/joshyorko/rcc/environmentartifact"
@@ -471,7 +472,7 @@ func (it linuxResolver) resolve(importer *elf.File, object linuxELFObject, libra
 // is a usable environment library (bundled).
 func (it linuxResolver) provides(importer *elf.File, object linuxELFObject, candidate, library string) (bundled, found bool, err error) {
 	info, err := os.Stat(candidate)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		return false, false, nil
 	}
 	if err != nil {

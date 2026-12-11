@@ -28,6 +28,7 @@ func TestLinuxNativeRequirementsFollowLoaderSearch(t *testing.T) {
 		{name: "unsupported origin token", rpath: "$ORIGIN_UNKNOWN/../lib", libraryDirectory: "lib", required: true},
 		{name: "origin braces", rpath: "${ORIGIN}/../lib", libraryDirectory: "lib", run: true},
 		{name: "first configured directory wins", rpath: "$ORIGIN/../lib:/unknown", libraryDirectory: "lib", run: true},
+		{name: "internal regular file before library directory", rpath: "$ORIGIN/../notadir:$ORIGIN/../lib", libraryDirectory: "lib", run: true, mutate: "notadir"},
 		{name: "host directory before artifact directory", rpath: "/unknown:$ORIGIN/../lib", libraryDirectory: "lib", run: true, required: true},
 		{name: "empty RPATH entry before artifact directory", rpath: "old::$ORIGIN/../lib", libraryDirectory: "lib", run: true, required: true},
 		{name: "internal SONAME symlink", rpath: "$ORIGIN/../lib", libraryDirectory: "lib", run: true, mutate: "symlink"},
@@ -46,6 +47,10 @@ func TestLinuxNativeRequirementsFollowLoaderSearch(t *testing.T) {
 				}
 			}
 			switch tc.mutate {
+			case "notadir":
+				if err := os.WriteFile(filepath.Join(root, "notadir"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			case "symlink":
 				if err := os.Rename(library, library+".2"); err != nil {
 					t.Fatal(err)
