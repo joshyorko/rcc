@@ -109,6 +109,8 @@ func TestDependencyRequestsRepeatedAndConflicting(t *testing.T) {
 		{"conflicting range", []string{"demo>=2", "demo<1"}, "Conflict", 2},
 		{"excluded pin", []string{"demo==1.2", "demo!=1.2"}, "Conflict", 2},
 		{"excluded range", []string{"demo>=1", "demo<2", "demo!=1.*"}, "Conflict", 3},
+		{"prerelease 2.0rc1 remains possible", []string{"demo>=1,<=2,!=1.*,!=2"}, "Drifted", 1},
+		{"available inclusive endpoint", []string{"demo>=1,<=2,!=1.*"}, "Drifted", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := &Environment{ProviderPlan: &ProviderPlan{Layers: []ProviderLayer{{Provider: "rattler", Packages: []string{"python=3.12"}}, {Provider: "uv", Packages: tc.packages}}}}
@@ -203,6 +205,53 @@ func TestDependencyComparisonEffectiveIdentityAndSnapshot(t *testing.T) {
 	}
 	if !strings.Contains(output, "Same") || strings.Contains(output, "Satisfied") {
 		t.Fatalf("legacy snapshot semantics changed:\n%s", output)
+	}
+}
+
+func TestDependencyComparisonRecordedLegacyDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	golden := writeComparisonFixture(t, dir, "golden-ee.yaml", "- name: python\n  version: 3.12.9\n  origin: conda-forge\n")
+	wanted := filepath.Join(dir, "dependencies.yaml")
+	body := "dependencies:\n  conda-forge: [python=3.12, python=3.13]\ndev-dependencies:\n  pypi: [dev-only=1, dev-only=2]\n"
+	manifest := writeComparisonFixture(t, dir, "package.yaml", body)
+	savedDev := common.DevDependencies
+	t.Cleanup(func() { common.DevDependencies = savedDev })
+	for _, dev := range []bool{false, true} {
+		common.DevDependencies = dev
+		env, err := ReadPackageCondaYaml(manifest, dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blueprint, err := env.AsYaml()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeComparisonFixture(t, dir, "identity.yaml", strings.TrimSpace(blueprint))
+		wantConflicts := 2
+		if dev {
+			wantConflicts = 4
+		}
+		for _, currentDev := range []bool{false, true} {
+			common.DevDependencies = currentDev
+			out, err := comparisonOutput(t, golden, wanted, manifest)
+			if err != nil || strings.Count(out, "Conflict") != wantConflicts || strings.Contains(out, "dev-only") != dev {
+				t.Errorf("recorded dev=%v, current dev=%v, want %d conflicts: %v\n%s", dev, currentDev, wantConflicts, err, out)
+			}
+		}
+	}
+	writeComparisonFixture(t, dir, "package.yaml", strings.Replace(body, "python=3.12", "edited=1", 1))
+	out, err := comparisonOutput(t, golden, wanted, manifest)
+	if err != nil || strings.Contains(out, "edited") || strings.Contains(out, "Conflict") || !strings.Contains(out, "dev-only") {
+		t.Errorf("edited manifest changed recorded requests: %v\n%s", err, out)
+	}
+}
+
+func TestDependencyComparisonWithoutInventory(t *testing.T) {
+	dir := t.TempDir()
+	manifest := writeComparisonFixture(t, dir, "conda.yaml", "dependencies: [python=3.12]\n")
+	out, err := comparisonOutput(t, filepath.Join(dir, "golden-ee.yaml"), filepath.Join(dir, "dependencies.yaml"), manifest)
+	if err == nil || strings.Contains(out, "Missing") {
+		t.Fatalf("missing inventory should trigger fallback without missing-package claims: %v\n%s", err, out)
 	}
 }
 

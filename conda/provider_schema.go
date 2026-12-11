@@ -2,7 +2,6 @@ package conda
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 
@@ -21,17 +20,6 @@ type providerManifest struct {
 // deliberately part of every canonical serialization, including identity.yaml.
 func explicitProviderEnvironment(content []byte, actions, dev bool) (*Environment, bool, error) {
 	return parseExplicitProviderEnvironment(content, actions, dev, true)
-}
-
-func readRecordedProviderIdentity(filename string) (*Environment, error) {
-	content, err := os.ReadFile(filename)
-	if err != nil {
-		return nil, err
-	}
-	if env, explicit, err := parseExplicitProviderEnvironment(content, false, false, false); explicit {
-		return env, err
-	}
-	return ReadPackageCondaYamlFromContents(content, filename, false)
 }
 
 func parseExplicitProviderEnvironment(content []byte, actions, dev, verifyPolicy bool) (*Environment, bool, error) {

@@ -45,16 +45,22 @@ example) Linux `7.1.8` can be acquired by a supported worker on Linux `5.14`
 when its other recorded requirements are satisfied.
 
 Linux library inventory reads each ELF object's `PT_DYNAMIC` table (`DT_NEEDED`,
-`DT_RPATH`, and `DT_RUNPATH`) rather than section headers, and searches each
+`DT_RPATH`, and `DT_RUNPATH`) from file-backed load segments, including adjacent segments or
+overlapping segments with consistent file offsets. RCC searches each
 object's own `DT_RPATH` (when it has no `DT_RUNPATH`), recorded activation
-`LD_LIBRARY_PATH`, and `DT_RUNPATH` in loader search order. Shared objects that
-are not executables (`PT_INTERP`) and have no `DT_RUNPATH` may also search
-`DT_RPATH` directories shared by every executable process root in the artifact
-(executable `PT_INTERP` binaries that import `dlopen`/`dlmopen` or directly link
-an artifact-owned library); when no such root exists, or any root has
-`DT_RUNPATH` or no `DT_RPATH`, nothing is inherited. `$ORIGIN` and `${ORIGIN}`
-resolve relative to the resolved object path in `DT_NEEDED`, `DT_RPATH`, and
-`DT_RUNPATH`. Only case-sensitive paths resolving to regular ELF shared objects
+`LD_LIBRARY_PATH`, and `DT_RUNPATH` in loader search order. For a shared object without `DT_RUNPATH`, RCC checks the ordered
+`DT_RPATH` of each executable that can load artifact code. A root with no
+inheritable directories contributes an empty search of its own. Other roots
+keep their directories and their search order. With no roots, RCC checks the
+object without inheritance. An executable counts as a root when it has
+`PT_INTERP`, has execute permission, and imports `dlopen`/`dlmopen` or can
+link an artifact library directly.
+
+An earlier external or process-dependent directory can shadow a later bundled
+library. In that case the library stays on the host requirements list.
+`$ORIGIN` and `${ORIGIN}` use the resolved executable path for a program and
+the opened filename for a shared object, including a shared-object symlink.
+Only case-sensitive paths resolving to regular ELF shared objects
 inside the artifact count as internally satisfied; an unrelated matching
 basename or a SONAME without a discoverable file does not. Internal symlinks
 are supported. Wrong-class or wrong-machine ELF candidates are skipped so a
@@ -64,6 +70,10 @@ provide non-weak GNU symbol versions requested by the importer. A selected
 invalid or incompatible bundled object, or a direct path `DT_NEEDED` entry that
 does not resolve inside the artifact, rejects metadata collection rather than
 claiming that a host library could repair it.
+A sectionless importer can declare GNU version requirements in its dynamic
+table. If those requirements name a selected bundled library and RCC cannot
+verify its versions, publication fails. A matching library can therefore
+require section metadata to pass publication.
 These structural and version checks do not prove that every required symbol is
 exported. Unversioned ELF imports do not identify their providing library; their
 resolution can also depend on the executable or global loader scope.
@@ -74,6 +84,11 @@ inventory; the list can therefore include both legitimate host prerequisites and
 unresolved requirements. It is not a claim that every listed library exists.
 Builder-process `LD_LIBRARY_PATH`, relative or empty search directories, unknown
 loader tokens, and external search paths are not proof of internal resolution.
+RCC checks every applicable root conservatively. It does not track which roots
+reach a particular library or use intermediate loaders' inherited search paths.
+A working bundle can therefore retain a host requirement. An intermediate
+library's inherited path can also select a different library before the
+executable's path. The current inventory cannot verify that case.
 The inventory is scoped to processes launched from the artifact's own executable
 roots and does not cover host executables loading prefix libraries, running
 non-executable files explicitly through `ld.so`, dynamic `dlopen` paths from

@@ -26,12 +26,38 @@ type dependencyComparison struct {
 
 func comparisonEnvironment(goldenfile, manifest string) (*Environment, error) {
 	identity := filepath.Join(filepath.Dir(goldenfile), "identity.yaml")
-	if _, err := os.Stat(identity); err == nil {
-		return readRecordedProviderIdentity(identity)
-	} else if !os.IsNotExist(err) {
+	isPackage := strings.EqualFold(filepath.Base(manifest), "package.yaml")
+	dev := common.DevDependencies && isPackage
+	recorded, err := os.ReadFile(identity)
+	if os.IsNotExist(err) {
+		return ReadPackageCondaYaml(manifest, dev)
+	}
+	if err != nil {
 		return nil, err
 	}
-	return ReadPackageCondaYaml(manifest, common.DevDependencies && strings.EqualFold(filepath.Base(manifest), "package.yaml"))
+	if env, explicit, err := parseExplicitProviderEnvironment(recorded, false, false, false); explicit {
+		return env, err
+	}
+	// Legacy blueprints discard duplicate constraints. Use the declarations
+	// from the effective manifest only when it produces this exact blueprint.
+	if source, err := os.ReadFile(manifest); err == nil {
+		selections := []bool{dev}
+		if isPackage {
+			// The saved environment may have used a different --devdeps flag.
+			selections = append(selections, !dev)
+		}
+		identityYaml := strings.TrimSpace(string(recorded))
+		for _, includeDev := range selections {
+			env, err := ReadPackageCondaYamlFromContents(source, manifest, includeDev)
+			if err != nil || env.ProviderPlan != nil {
+				continue
+			}
+			if blueprint, err := env.AsYaml(); err == nil && strings.TrimSpace(blueprint) == identityYaml {
+				return env, nil
+			}
+		}
+	}
+	return CondaYamlFrom(recorded)
 }
 
 func dependencyRequests(env *Environment) []dependencyRequest {
@@ -217,6 +243,9 @@ func comparisonRows(env *Environment, gold dependencies, owners map[string]int) 
 }
 
 func showRequestedDependencies(goldenfile string, env *Environment, gold dependencies) error {
+	if len(gold) == 0 {
+		return fmt.Errorf("running against old environment, which does not have 'golden-ee.yaml' file")
+	}
 	owners, err := loadProviderPyPIOwners(filepath.Dir(goldenfile), env)
 	if err != nil {
 		return err
@@ -251,9 +280,6 @@ func showRequestedDependencies(goldenfile string, env *Environment, gold depende
 	}
 	if err := tabbed.Flush(); err != nil {
 		return err
-	}
-	if len(gold) == 0 {
-		return fmt.Errorf("running against old environment, which does not have 'golden-ee.yaml' file")
 	}
 	return nil
 }

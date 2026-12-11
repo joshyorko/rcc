@@ -28,8 +28,8 @@ func TestLinuxNativeRequirementsFollowLoaderSearch(t *testing.T) {
 		{name: "unsupported origin token", rpath: "$ORIGIN_UNKNOWN/../lib", libraryDirectory: "lib", required: true},
 		{name: "origin braces", rpath: "${ORIGIN}/../lib", libraryDirectory: "lib", run: true},
 		{name: "first configured directory wins", rpath: "$ORIGIN/../lib:/unknown", libraryDirectory: "lib", run: true},
-		{name: "host directory before artifact directory", rpath: "/unknown:$ORIGIN/../lib", libraryDirectory: "lib", run: true},
-		{name: "empty RPATH entry before artifact directory", rpath: "old::$ORIGIN/../lib", libraryDirectory: "lib", run: true},
+		{name: "host directory before artifact directory", rpath: "/unknown:$ORIGIN/../lib", libraryDirectory: "lib", run: true, required: true},
+		{name: "empty RPATH entry before artifact directory", rpath: "old::$ORIGIN/../lib", libraryDirectory: "lib", run: true, required: true},
 		{name: "internal SONAME symlink", rpath: "$ORIGIN/../lib", libraryDirectory: "lib", run: true, mutate: "symlink"},
 		{name: "ELF machine mismatch", rpath: "$ORIGIN/../lib", libraryDirectory: "lib", required: true, mutate: "machine"},
 		{name: "Linux library names are case sensitive", rpath: "$ORIGIN/../lib", libraryDirectory: "lib", required: true, mutate: "case"},
@@ -105,6 +105,26 @@ func TestLinuxNativeRequirementsFollowLoaderSearch(t *testing.T) {
 				t.Fatalf("loader run = %v: %s", runErr, output)
 			}
 		})
+	}
+}
+
+// glibc selects the first library even when a bundled copy comes later.
+func TestLinuxExternalDirectoryShadowsBundle(t *testing.T) {
+	external := t.TempDir()
+	root, executable, library := linuxCompatibilityFixture(t, "lib", external+":$ORIGIN/../lib", "")
+	source := filepath.Join(t.TempDir(), "external.c")
+	if err := os.WriteFile(source, []byte("int fixture(void){return 0;}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runLinuxCompatibilityCompiler(t, "-shared", "-fPIC", source, "-o", filepath.Join(external, filepath.Base(library)))
+	command := exec.Command(executable)
+	command.Env = []string{"LD_LIBRARY_PATH="}
+	if err := command.Run(); command.ProcessState == nil || command.ProcessState.ExitCode() != 1 {
+		t.Fatalf("loader did not select external function: %v", err)
+	}
+	requirements, _, err := linuxNativeRequirements(root)
+	if err != nil || !slices.Contains(requirements, filepath.Base(library)) {
+		t.Fatalf("shadowed dependency omitted: %v, %v", requirements, err)
 	}
 }
 
@@ -366,7 +386,7 @@ func TestLinuxNativeRequirementsReadDynamicStringsAcrossSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	split := strtab[0] + strsz[0]/2
-	rewrite := func(gap uint64) []byte {
+	rewrite := func(gap, overlap uint64) []byte {
 		raw := slices.Clone(original)
 		phoff, phentsize, phnum := order.Uint64(raw[32:40]), uint64(order.Uint16(raw[54:56])), uint64(order.Uint16(raw[56:58]))
 		header := func(index uint64) []byte { return raw[phoff+index*phentsize : phoff+(index+1)*phentsize] }
@@ -392,18 +412,30 @@ func TestLinuxNativeRequirementsReadDynamicStringsAcrossSegments(t *testing.T) {
 		order.PutUint64(second[32:40], order.Uint64(first[32:40])-head-gap)
 		order.PutUint64(second[40:48], order.Uint64(first[40:48])-head-gap)
 		order.PutUint64(second[48:56], 1)
-		order.PutUint64(first[32:40], head)
-		order.PutUint64(first[40:48], head)
+		order.PutUint64(first[32:40], head+overlap)
+		order.PutUint64(first[40:48], head+overlap)
 		return raw
 	}
-	if err := os.WriteFile(executable, rewrite(0), 0o700); err != nil {
+	if err := os.WriteFile(executable, rewrite(0, 0), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	required, _, err := linuxNativeRequirements(root)
 	if err != nil || !slices.Contains(required, "libc.so.6") || slices.Contains(required, "librccfixture.so.1") {
 		t.Fatalf("split string table requirements = %v, %v", required, err)
 	}
-	if err := os.WriteFile(executable, rewrite(1), 0o700); err != nil {
+	if err := os.WriteFile(executable, rewrite(0, 1), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(executable)
+	command.Env = []string{"LD_LIBRARY_PATH="}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("loader rejected overlapping file-backed segments: %v: %s", err, output)
+	}
+	required, _, err = linuxNativeRequirements(root)
+	if err != nil || !slices.Contains(required, "libc.so.6") || slices.Contains(required, "librccfixture.so.1") {
+		t.Fatalf("overlapping string table requirements = %v, %v", required, err)
+	}
+	if err := os.WriteFile(executable, rewrite(1, 0), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := linuxNativeRequirements(root); err == nil || !strings.Contains(err.Error(), "not loadable") {
@@ -559,6 +591,29 @@ func TestLinuxNativeRequirementsInheritedRPATHMatchesLoader(t *testing.T) {
 			compile(filepath.Join(root, "bin/other"), mainSource, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1", rpath+"$ORIGIN/../lib")
 			return []run{{[]string{compile(filepath.Join(root, "bin/bare"), mainSource, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1")}, false}}
 		}, true},
+		{"shared object opened through alias keeps alias origin", func(root string) []run {
+			libfoo(root)
+			p := plugin(root, "-Wl,-rpath,$ORIGIN/../lib")
+			alias := filepath.Join(root, "elsewhere", "nested", "plug.so")
+			if err := os.MkdirAll(filepath.Dir(alias), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../../plugins/plug.so", alias); err != nil {
+				t.Fatal(err)
+			}
+			h := hostIn(root, "host", "")
+			return []run{{[]string{h, p}, true}, {[]string{h, alias}, false}}
+		}, true},
+		{"direct needed path follows symlink before dot dot", func(root string) []run {
+			if err := os.MkdirAll(filepath.Join(root, "nested", "deep"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("nested/deep", filepath.Join(root, "alias")); err != nil {
+				t.Fatal(err)
+			}
+			library := compile(filepath.Join(root, "nested", "lib", "libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,$ORIGIN/../alias/../lib/libfoo.so.1")
+			return []run{{[]string{compile(filepath.Join(root, "bin/app"), mainSource, library)}, true}}
+		}, false},
 		{"direct $ORIGIN needed path", func(root string) []run {
 			compile(filepath.Join(root, "lib/libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,$ORIGIN/../lib/libfoo.so.1")
 			return []run{{[]string{compile(filepath.Join(root, "bin/app"), mainSource, filepath.Join(root, "lib/libfoo.so.1"))}, true}}
