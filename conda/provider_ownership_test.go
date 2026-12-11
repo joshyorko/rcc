@@ -126,7 +126,10 @@ func TestProviderPackageCollision(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(p, "conda-meta"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(p, "conda-meta", "pkg.json"), []byte(`{"name":"my_package"}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(p, "conda-meta", "pkg.json"), []byte(`{"name":"my_package","files":["my_package.py"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(p, "my_package-1.dist-info"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkTestProviderCollision(t, p, []string{"my-package>=1"}); err == nil {
@@ -176,7 +179,14 @@ func TestProviderIndirectCondaCollision(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(p, "conda-meta"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(p, "conda-meta", "pkg.json"), []byte(`{"name":"indirect-package-2"}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(p, "conda-meta", "pkg.json"), []byte(`{"name":"indirect-package-2","files":["indirect_package_2.py"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(p, "conda-owned.dist-info")
+	if err := os.Mkdir(installed, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installed, "METADATA"), []byte("Name: Indirect-Package-2\n\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	before, err := snapshotProviderFiles(p)

@@ -47,7 +47,9 @@ func providerResolutionIdentity(layer ProviderLayer) (string, error) {
 	}
 	if layer.NativeToolPin != nil {
 		fields["nativePin"] = layer.NativeToolPin
-	} else if _, d, _, ok := blobs.ProviderDefaultInfo(tool); ok && layer.ToolLock == nil {
+	} else if _, d, _, ok := blobs.ProviderDefaultInfo(tool); ok && layer.ToolLock == nil && (layer.Provider == "uv" || isEmbeddedProviderDefault(tool, layer.Version)) {
+		// Unlocked uv installers have recorded this digest since v18.20.0,
+		// including when the Conda prefix supplies a different uv version.
 		fields["embeddedDefault"] = d
 	}
 	files := map[string]string{"ca": common.CaBundleFile()}

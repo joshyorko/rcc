@@ -17,7 +17,7 @@ var (
 
 func doShowDependencies(config robot.Robot, label string) {
 	filename, _ := config.DependenciesFile()
-	err := conda.SideBySideViewOfDependencies(conda.GoldenMasterFilename(label), filename)
+	err := conda.SideBySideViewOfDependencies(conda.GoldenMasterFilename(label), filename, config.CondaConfigFile())
 	pretty.Guard(err == nil, 3, "Failed to show dependencies, reason: %v", err)
 }
 

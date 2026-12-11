@@ -132,7 +132,13 @@ func providerExecutable(layer ProviderLayer) (string, error) {
 		if layer.ToolLock != nil {
 			return ResolveLockedUv(*layer.ToolLock)
 		}
-		return embeddedTool("uv")
+		if isEmbeddedProviderDefault("uv", layer.Version) {
+			return embeddedTool("uv")
+		}
+		if MustUv(layer.Version) {
+			return UvBinaryPath(layer.Version), nil
+		}
+		return "", fmt.Errorf("verified uv %s unavailable", layer.Version)
 	}
 	if _, _, _, ok := blobs.ProviderDefaultInfo("rattler"); ok {
 		return embeddedTool("rattler")

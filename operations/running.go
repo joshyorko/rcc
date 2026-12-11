@@ -116,12 +116,15 @@ func FreezeEnvironmentListing(label string, config robot.Robot) {
 	}
 }
 
-func ExecutionEnvironmentListing(wantedfile, label string, searchPath pathlib.PathParts, directory, outputDir string, environment []string) bool {
+func ExecutionEnvironmentListing(wantedfile, label string, searchPath pathlib.PathParts, directory, outputDir string, environment []string, manifest ...string) bool {
 	common.Timeline("execution environment listing")
 	defer common.Log("--")
 	goldenfile := conda.GoldenMasterFilename(label)
-	err := conda.SideBySideViewOfDependencies(goldenfile, wantedfile)
+	err := conda.SideBySideViewOfDependencies(goldenfile, wantedfile, manifest...)
 	if err != nil {
+		if pathlib.IsFile(goldenfile) {
+			common.Log("Dependency comparison failed: %v", err)
+		}
 		pip, ok := searchPath.Which("pip", conda.FileExtensions)
 		if !ok {
 			return false
@@ -331,7 +334,7 @@ func ExecuteTask(flags *RunFlags, template []string, config robot.Robot, todo ro
 	}
 	if !flags.NoPipFreeze && !flags.Assistant && !common.Silent() && !interactive {
 		wantedfile, _ := config.DependenciesFile()
-		ExecutionEnvironmentListing(wantedfile, label, searchPath, directory, outputDir, environment)
+		ExecutionEnvironmentListing(wantedfile, label, searchPath, directory, outputDir, environment, config.CondaConfigFile())
 	}
 
 	pathlib.NoteDirectoryContent("[Before run] Artifact dir", config.ArtifactDirectory(), true)

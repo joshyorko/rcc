@@ -9,23 +9,38 @@ import (
 
 	"github.com/joshyorko/rcc/blobs"
 	"github.com/joshyorko/rcc/common"
+	"github.com/joshyorko/rcc/pathlib"
 	"gopkg.in/yaml.v2"
 )
+
+func providerLayerPinStatus(layer ProviderLayer) string {
+	if layer.ToolLock != nil || layer.NativeToolPin != nil || layer.Version != defaultProviderPin(layer.Provider) {
+		return "operator pin; outside RCC qualification unless independently matched"
+	}
+	return "release default"
+}
+
+// isEmbeddedProviderDefault reports whether version names the tool this
+// build embeds as its release default.
+func isEmbeddedProviderDefault(tool, version string) bool {
+	embedded, _, _, ok := blobs.ProviderDefaultInfo(tool)
+	return ok && strings.TrimPrefix(embedded, "v") == strings.TrimPrefix(version, "v")
+}
 
 func providerInput(content []byte) (string, error) {
 	return providerInputNamed("rcc-provider-*", content)
 }
 
 func selectedProviderUV(layer ProviderLayer, prefix string) (string, error) {
-	version, _, _, hasDefault := blobs.ProviderDefaultInfo("uv")
-	if layer.ToolLock != nil || (hasDefault && version == layer.Version) {
+	isUVRuntimePrefix := pathlib.IsFile(filepath.Join(prefix, ".rcc_uv_prefix")) || pathlib.IsFile(filepath.Join(prefix, "pyvenv.cfg"))
+	if layer.ToolLock != nil || isUVRuntimePrefix || isEmbeddedProviderDefault("uv", layer.Version) {
 		return providerExecutable(layer)
 	}
 	uv, ok := FindUv(prefix)
-	if !ok || UvVersion(uv) != layer.Version {
-		return "", fmt.Errorf("requires staged uv %s", layer.Version)
+	if ok && uvVersionInPrefix(prefix, uv) == layer.Version {
+		return uv, nil
 	}
-	return uv, nil
+	return providerExecutable(layer)
 }
 
 func providerInputNamed(pattern string, content []byte) (string, error) {
@@ -107,12 +122,12 @@ func runProviderLayer(layer ProviderLayer, index int, key, prefix string, output
 			if err != nil {
 				return false, "", err
 			}
-			version = UvVersion(uv)
+			version = uvVersionInPrefix(prefix, uv)
 			installer = func(key, file, prefix string, watch fmt.Stringer, output io.Writer) (bool, bool, bool, string) {
 				return uvNativePipLayer(key, file, prefix, uv, watch, output)
 			}
 		} else {
-			version = PipVersion(python)
+			version = pipVersionInPrefix(prefix, python)
 		}
 		if version != layer.Version {
 			return false, "", fmt.Errorf("requires staged %s %s", layer.Provider, layer.Version)
@@ -145,8 +160,9 @@ func runProviderLayer(layer ProviderLayer, index int, key, prefix string, output
 	default:
 		return false, "", fmt.Errorf("unknown provider %q", layer.Provider)
 	}
-	// The owner can supply Python distributions under a different Conda name,
-	// or as part of the managed interpreter itself.
+	if err := activateProviderEnvironment(output, prefix, layer); err != nil {
+		return false, "", fmt.Errorf("provider activation: %w", err)
+	}
 	var names []string
 	if python, found := FindPython(prefix); found {
 		installed, err := ownerPythonDistributions(prefix, python)
@@ -176,10 +192,7 @@ func providerPlanLayers(env *Environment, prefix string, output io.Writer, skip 
 	var python string
 	for i, layer := range env.ProviderPlan.Layers {
 		if i >= start {
-			status := "release default"
-			if layer.ToolLock != nil || layer.NativeToolPin != nil {
-				status = "operator pin; outside RCC qualification unless independently matched"
-			}
+			status := providerLayerPinStatus(layer)
 			_, _ = fmt.Fprintf(output, "Installing layer %d with %s %s (%s)\n", i+1, layer.Provider, layer.Version, status)
 			pypi, interpreter, err := runProviderLayer(layer, i, keys[i], prefix, output, force)
 			if err != nil {
@@ -189,6 +202,14 @@ func providerPlanLayers(env *Environment, prefix string, output io.Writer, skip 
 			if pypi {
 				used, python = true, interpreter
 			}
+		}
+		if i == 0 && i < start {
+			if err := activateProviderEnvironment(output, prefix, layer); err != nil {
+				_, _ = fmt.Fprintf(output, "Provider activation: %v\n", err)
+				return false, true, false, ""
+			}
+		}
+		if i >= start {
 			if recorder != nil && (i+1 < len(keys) || len(env.PostInstall) > 0) {
 				if err := recorder.Record([]byte("rcc-provider-layer-v1:" + keys[i])); err != nil {
 					_, _ = fmt.Fprintln(output, err)
