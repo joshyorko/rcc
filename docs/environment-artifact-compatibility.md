@@ -44,17 +44,17 @@ producer kernel is not itself a requirement, so an artifact built on (for
 example) Linux `7.1.8` can be acquired by a supported worker on Linux `5.14`
 when its other recorded requirements are satisfied.
 
-Linux library inventory reads each ELF object's `PT_DYNAMIC` table (`DT_NEEDED`,
-`DT_RPATH`, and `DT_RUNPATH`) from file-backed load segments, including adjacent segments or
-overlapping segments with consistent file offsets. RCC searches each
-object's own `DT_RPATH` (when it has no `DT_RUNPATH`), recorded activation
-`LD_LIBRARY_PATH`, and `DT_RUNPATH` in loader search order. For a shared object without `DT_RUNPATH`, RCC checks the ordered
-`DT_RPATH` of each executable that can load artifact code. A root with no
-inheritable directories contributes an empty search of its own. Other roots
-keep their directories and their search order. With no roots, RCC checks the
-object without inheritance. An executable counts as a root when it has
-`PT_INTERP`, has execute permission, and imports `dlopen`/`dlmopen` or can
-link an artifact library directly.
+RCC reads Linux library dependencies and search paths from each ELF object's
+`PT_DYNAMIC` table. It follows `DT_NEEDED` in order from each executable, with
+a separate set of loaded libraries for each process. Two programs can therefore
+use different versions of a private library with the same name.
+
+For an import without `DT_RUNPATH`, RCC searches the importer's `DT_RPATH`
+and then its loaders' inherited RPATHs, nearest first. Recorded
+`LD_LIBRARY_PATH` follows. If the importer has RUNPATH, it uses the recorded
+activation paths and then its own RUNPATH for direct imports. RUNPATH is never
+passed to a child. When a library is already loaded under the requested name,
+subsequent imports check that selected copy against their version requirements.
 
 An earlier external or process-dependent directory can shadow a later bundled
 library. In that case the library stays on the host requirements list.
@@ -84,11 +84,12 @@ inventory; the list can therefore include both legitimate host prerequisites and
 unresolved requirements. It is not a claim that every listed library exists.
 Builder-process `LD_LIBRARY_PATH`, relative or empty search directories, unknown
 loader tokens, and external search paths are not proof of internal resolution.
-RCC checks every applicable root conservatively. It does not track which roots
-reach a particular library or use intermediate loaders' inherited search paths.
-A working bundle can therefore retain a host requirement. An intermediate
-library's inherited path can also select a different library before the
-executable's path. The current inventory cannot verify that case.
+For objects without a known static loading chain, RCC checks possible plugin
+loads using the inherited search paths of observed `dlopen` callers. A
+plugin's declared closure is checked independently. The inventory cannot
+infer which already-loaded libraries an application-selected plugin will
+reuse without knowing its actual caller. If no
+caller is identified, it checks their own search paths and recorded activation.
 The inventory is scoped to processes launched from the artifact's own executable
 roots and does not cover host executables loading prefix libraries, running
 non-executable files explicitly through `ld.so`, dynamic `dlopen` paths from
