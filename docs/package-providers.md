@@ -37,11 +37,25 @@ rcc:
 
 ## UV-managed Python
 
-For a Python/PyPI-only environment, use the existing implicit UV-native manifest or start an explicit plan with a `uv-runtime` layer. The latter uses embedded UV by default and takes one exact Python package such as `python=3.12.11`. Use `rcc holotree uv-lock --version latest --output uv-lock.json` to select a new stable UV tool. An exact version can replace `latest`. Copy the resulting JSON object into the layer’s `tool-lock` field. A subsequent `uv` layer inherits this lock. The managed Python version and any task dependency on UV have separate pins.
+For a Python/PyPI-only environment, use the existing implicit UV-native manifest or start an explicit plan with a `uv-runtime` layer. The latter uses embedded UV by default and takes one exact Python package such as `python=3.12.11`. Pin a different UV tool portably with an exact `version: 0.13.13` on the `uv-runtime` or `uv` layer. In shorthand, set `rcc.uv-version: 0.13.13`; it applies to every UV provider in that plan and requires at least one. An unversioned `uv` layer inherits its `uv-runtime` owner's version and lock. The managed Python version and any task dependency on UV have separate pins.
+
+Version-only pins resolve and verify the release for the current platform at build time, then retain the lock, archive and executable in the private tool cache. This keeps one manifest portable across Linux amd64/arm64, macOS amd64/arm64 and Windows amd64 without adding the provider executable to the task environment. A matching staged UV executable remains usable for a Conda-owned plan.
+
+For a reviewed single-platform lock, use `rcc holotree uv-lock --version latest --output uv-lock.json`; an exact version can replace `latest`. Copy the resulting JSON object into the layer’s `tool-lock` field. Such a lock remains target-specific, and an explicit layer version must agree with its own lock.
 
 Lock creation checks the official release tag and SHA-256 metadata over verified TLS and downloads the archive using the configured UV release mirror. A build with a populated verified tool cache can reuse that lock offline. Legacy version-only bootstrap retains the verified archive in the private UV cache. On warm reuse RCC checks the executable against that archive and probes its version. Keep the archive with the cache when provisioning an offline home. Retain previous locks for rollback. For UV 0.6.1, RCC ships the five historical archive checksums and can bootstrap directly from the archive mirror. Other versions require authenticated metadata when creating a lock. Set RCC_ENDPOINT_UV_METADATA to an approved HTTPS mirror of the release metadata API. Organizations that block the metadata endpoint can prepare explicit locks and distribute the verified tool cache ahead of time.
 
 ## Qualification boundaries
+
+Provider activation is available to later provider layers and post-install commands,
+then captured again after post-install so newly created hooks reach tasks and subprocesses.
+Recorded prefix paths in activation values are rebased when an Artifact is acquired into
+another home. RCC continues to control its own interpreter and executable search paths.
+
+Conda package names alone do not establish ownership of a Python distribution. Ownership
+checks use installed Python metadata while protecting all preexisting prefix files;
+a native-only Conda package may share a name with a PyPI distribution when their files
+and distribution metadata do not overlap.
 
 Linux amd64 local-channel builds ran Python 3.12.15 and zlib 1.3.2, imported the test wheel through pip and uv, and executed OpenSSL 3.6.5. A separate consumer home with only RCC acquired and executed an exported artifact under permissive-local trust. The intermediate artifact digest was `sha256:d40a2d17e91e1614ee83ae33a8f79d0dfdc67c7667866ac1ac7c95954f8ed776`. Strict trust rejected the unsigned archive. The run used offline flags without network isolation.
 

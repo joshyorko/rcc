@@ -30,13 +30,11 @@ func (it *internalPackage) AsEnvironment(devDependencies bool) *Environment {
 	}
 	seenScripts := make(map[string]bool)
 	result.PostInstall = addItem(seenScripts, it.PostInstall, result.PostInstall)
-	pushConda(result, it.condaDependencies(it.Dependencies))
-	pushPip(result, it.pipDependencies(it.Dependencies))
+	result.pushLegacy(it.condaDependencies(it.Dependencies), it.pipDependencies(it.Dependencies))
 	if devDependencies {
-		pushConda(result, it.condaDependencies(it.DevDependencies))
-		pushPip(result, it.pipDependencies(it.DevDependencies))
+		result.pushLegacy(it.condaDependencies(it.DevDependencies), it.pipDependencies(it.DevDependencies))
 	}
-	result.pipPromote()
+	_ = result.pipPromote()
 	return result
 }
 

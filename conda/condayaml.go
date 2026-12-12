@@ -43,6 +43,10 @@ type Environment struct {
 	PostInstall  []string
 	ProviderPlan *ProviderPlan
 	freezeError  error
+	// declared keeps legacy requests that normalization may drop, so
+	// diagnostics can report conflicts without changing legacy identity.
+	declaredConda []*Dependency
+	declaredPip   []*Dependency
 }
 
 // ProviderPlan is the canonical ordered package installation plan. A nil plan
@@ -168,10 +172,32 @@ func (it *internalEnvironment) AsEnvironment() *Environment {
 		common.Debug("Using local conda channel from: %v", channel)
 	}
 	pushChannels(result, it.Channels)
-	pushConda(result, it.condaDependencies())
-	pushPip(result, it.pipDependencies())
-	result.pipPromote()
+	result.pushLegacy(it.condaDependencies(), it.pipDependencies())
+	_ = result.pipPromote()
 	return result
+}
+
+// pushLegacy preserves historical normalization: a contradictory request
+// stops that list instead of failing the load.
+func (it *Environment) pushLegacy(conda, pip []*Dependency) {
+	it.declaredConda = append(it.declaredConda, conda...)
+	it.declaredPip = append(it.declaredPip, pip...)
+	_ = pushConda(it, conda)
+	_ = pushPip(it, pip)
+}
+
+func (it *Environment) requestedConda() []*Dependency {
+	if it.declaredConda != nil || it.declaredPip != nil {
+		return it.declaredConda
+	}
+	return it.Conda
+}
+
+func (it *Environment) requestedPip() []*Dependency {
+	if it.declaredConda != nil || it.declaredPip != nil {
+		return it.declaredPip
+	}
+	return it.Pip
 }
 
 func remove(index int, target []*Dependency) []*Dependency {
@@ -334,7 +360,9 @@ func addProviderInventory(plan *ProviderPlan, fixed dependencies, owners map[str
 			continue
 		}
 		name := strings.ToLower(dep.Name)
-		pypiNames[providerPackageName(name)] = true
+		if owners == nil || owners[providerPackageName(name)] == 0 {
+			pypiNames[providerPackageName(name)] = true
+		}
 		if condaNames[name] {
 			continue
 		}
@@ -381,7 +409,7 @@ func (it *Environment) FromDependencies(fixed dependencies) (*Environment, bool)
 	if it.ProviderPlan != nil {
 		var same bool
 		result.ProviderPlan, same = freezeProviderPlan(it.ProviderPlan, fixed)
-		return result, same
+		return result, same && declaredDependenciesSatisfied(it, fixed)
 	}
 	same := true
 	for _, dependency := range it.Conda {
@@ -414,7 +442,7 @@ func (it *Environment) FromDependencies(fixed dependencies) (*Environment, bool)
 			Versions:  found.Version,
 		})
 	}
-	return result, same
+	return result, same && declaredDependenciesSatisfied(it, fixed)
 }
 
 func freezeProviderPlan(plan *ProviderPlan, fixed dependencies) (*ProviderPlan, bool) {
@@ -570,6 +598,8 @@ func (it *Environment) Merge(right *Environment) (*Environment, error) {
 	result.PostInstall = addItem(seenScripts, it.PostInstall, result.PostInstall)
 	result.PostInstall = addItem(seenScripts, right.PostInstall, result.PostInstall)
 
+	result.declaredConda = append(append([]*Dependency{}, it.requestedConda()...), right.requestedConda()...)
+	result.declaredPip = append(append([]*Dependency{}, it.requestedPip()...), right.requestedPip()...)
 	err := pushConda(result, it.Conda)
 	if err != nil {
 		return nil, err
@@ -810,21 +840,7 @@ func (it *Environment) ProviderLayerKeys() ([]string, error) {
 func (it *Environment) Diagnostics(target *common.DiagnosticStatus, production bool) {
 	target.Details["cacheable-environment-configuration"] = fmt.Sprintf("%v", it.IsCacheable())
 	if it.ProviderPlan != nil {
-		for _, layer := range it.ProviderPlan.Layers {
-			layerEnv := &Environment{Channels: layer.Channels}
-			for _, raw := range layer.Packages {
-				dep := AsDependency(raw)
-				if dep == nil {
-					continue
-				}
-				if layer.Provider == "pip" || layer.Provider == "uv" {
-					layerEnv.Pip = append(layerEnv.Pip, dep)
-				} else {
-					layerEnv.Conda = append(layerEnv.Conda, dep)
-				}
-			}
-			layerEnv.diagnoseDependencies(target, production)
-		}
+		it.diagnoseProviderDependencies(target, production)
 		return
 	}
 	it.diagnoseDependencies(target, production)

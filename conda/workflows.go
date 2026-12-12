@@ -1,7 +1,6 @@
 package conda
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -443,9 +442,9 @@ func pipLayer(fingerprint, requirementsText, targetFolder string, stopwatch fmt.
 			common.Fatal("pip fail. no python found.", errors.New("No python found, but required!"))
 			return false, false, pipUsed, ""
 		}
-		pretty.Progress(8, "Running pip install phase. (pip v%s) [layer: %s]", PipVersion(python), fingerprint)
+		pretty.Progress(8, "Running pip install phase. (pip v%s) [layer: %s]", pipVersionInPrefix(targetFolder, python), fingerprint)
 		common.Debug("Updating new environment at %v with pip requirements from %v (size: %v)", targetFolder, requirementsText, size)
-		pipCommand := common.NewCommander(python, "-m", "pip", "install", "--isolated", "--no-color", "--disable-pip-version-check", "--prefer-binary", "--cache-dir", pipCache, "--find-links", wheelCache, "--requirement", requirementsText)
+		pipCommand := common.NewCommander(python, "-B", "-m", "pip", "install", "--isolated", "--no-color", "--disable-pip-version-check", "--prefer-binary", "--cache-dir", pipCache, "--find-links", wheelCache, "--requirement", requirementsText)
 		pipCommand.Option("--index-url", settings.Global.PypiURL())
 		pipCommand.Option("--trusted-host", settings.Global.PypiTrustedHost())
 		pipCommand.ConditionalFlag(common.VerboseEnvironmentBuilding(), "--verbose")
@@ -592,27 +591,8 @@ func newLiveInternal(yaml, condaYaml, requirementsText, key string, force, fresh
 	common.Debug("===  activate phase ===")
 	fmt.Fprintf(planWriter, "\n---  activation plan @%ss  ---\n\n", stopwatch)
 	var err error
-	var ownerBinary string
 	if finalEnv.ProviderPlan != nil {
-		owner := finalEnv.ProviderPlan.Layers[0]
-		ownerBinary, err = providerExecutable(owner)
-		if err != nil {
-			common.Log("Provider activation: %v", err)
-			return false, true
-		}
-		if owner.Provider == "rattler" {
-			var out string
-			out, _, err = LiveCapture(targetFolder, ownerBinary, "activate", targetFolder)
-			if err == nil {
-				var env map[string]string
-				err = json.Unmarshal([]byte(out), &env)
-				if err == nil {
-					err = os.WriteFile(filepath.Join(targetFolder, activateFile), []byte(out), 0644)
-				}
-			}
-		} else {
-			err = activateWithMicromamba(planWriter, targetFolder, ownerBinary)
-		}
+		err = activateProviderEnvironment(planWriter, targetFolder, finalEnv.ProviderPlan.Layers[0])
 	} else {
 		err = Activate(planWriter, targetFolder)
 	}
@@ -658,10 +638,14 @@ func newLiveInternal(yaml, condaYaml, requirementsText, key string, force, fresh
 		}
 		err = goldenMasterUvNative(targetFolder, uv, interpreter)
 	} else if finalEnv.ProviderPlan != nil {
+		ownerBinary, resolveErr := providerExecutable(finalEnv.ProviderPlan.Layers[0])
+		if resolveErr != nil {
+			return false, true
+		}
 		if finalEnv.ProviderPlan.Layers[0].Provider == "rattler" {
-			err = goldenMasterWithCondaAndUV(targetFolder, pipUsed, selectedUV, python, ownerBinary, "list", targetFolder)
+			err = goldenMasterWithOwners(targetFolder, pipUsed, selectedUV, python, finalEnv, ownerBinary, "list", targetFolder)
 		} else {
-			err = goldenMasterWithCondaAndUV(targetFolder, pipUsed, selectedUV, python, ownerBinary, "list", "--json")
+			err = goldenMasterWithOwners(targetFolder, pipUsed, selectedUV, python, finalEnv, ownerBinary, "list", "--json")
 		}
 	} else {
 		err = goldenMaster(targetFolder, pipUsed)

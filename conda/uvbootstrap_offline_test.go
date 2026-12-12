@@ -68,6 +68,16 @@ func TestMustUvWarmReceiptOffline(t *testing.T) {
 		if !MustUv(version) {
 			t.Fatal("warm offline receipt failed")
 		}
+		for _, provider := range []string{"uv-runtime", "uv"} {
+			layer := ProviderLayer{Provider: provider, Version: version}
+			path, err := providerExecutable(layer)
+			if err != nil || path != UvBinaryPath(version) {
+				t.Fatalf("portable %s pin did not use verified cache: %q, %v", provider, path, err)
+			}
+		}
+		if _, err := selectedProviderUV(ProviderLayer{Provider: "uv", Version: version}, t.TempDir()); err != nil {
+			t.Fatalf("UV install layer required an exposed task tool: %v", err)
+		}
 	}
 	pin.BinarySHA256 = archiveHash
 	body, _ = json.Marshal(pin)

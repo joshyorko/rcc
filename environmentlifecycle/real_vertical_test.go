@@ -156,6 +156,38 @@ func TestRealJATClassRCCAtoBVertical(t *testing.T) {
 	})
 }
 
+func TestRealUVRuntimeRCCAtoBVertical(t *testing.T) {
+	if os.Getenv("RCC_REAL_UV_RUNTIME_TEST") != "1" {
+		t.Skip("set RCC_REAL_UV_RUNTIME_TEST=1 and RCC_REAL_BINARY to run the UV-owned runtime A/B proof")
+	}
+	t.Setenv("RCC_HOLOTREE_MODE", "private")
+	binary := os.Getenv("RCC_REAL_BINARY")
+	if binary == "" {
+		t.Fatal("RCC_REAL_BINARY is required")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(binary); err != nil || info.IsDir() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
+		t.Fatalf("RCC_REAL_BINARY is not an executable regular file: %v, %v", info, err)
+	}
+	project := t.TempDir()
+	robotFile := filepath.Join(project, "robot.yaml")
+	writeRealFixture(t, filepath.Join(project, "conda.yaml"), "dependencies: rcc-provider-plan-v1\nrcc:\n  schema-version: 1\n  layers:\n    - provider: uv-runtime\n      packages: [python=3.12.11]\n")
+	writeRealFixture(t, robotFile, "tasks:\n  proof:\n    command: [python, -V]\ncondaConfigFile: conda.yaml\nartifactsDir: output\n")
+	producerHome := filepath.Join(t.TempDir(), "producer-home")
+	build := exec.Command(binary, "holotree", "variables", "--robot", robotFile, "--json")
+	build.Env = environmentWith(os.Environ(), map[string]string{
+		"ROBOCORP_HOME": producerHome, "RCC_HOLOTREE_MODE": "private",
+		"CONDA_OFFLINE": "", "MAMBA_OFFLINE": "", "PIP_NO_INDEX": "", "UV_NO_INDEX": "",
+	})
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build producer environment with current RCC: %v\n%s", err, output)
+	}
+	runExactBinaryCLIVertical(t, binary, robotFile, producerHome, nil)
+}
+
 func runRealRCCAtoBVertical(t *testing.T, fixture realEnvironmentFixture) {
 	t.Helper()
 	t.Setenv("RCC_HOLOTREE_MODE", "private")
@@ -242,6 +274,7 @@ func runRealRCCAtoBVertical(t *testing.T, fixture realEnvironmentFixture) {
 		t.Fatalf("real environment closure was empty: %+v", published)
 	}
 	providerRequests.Store(0)
+	assertPortableRequiredLibraries(t, filesystem, published.ArtifactDigest)
 
 	consumerHome := filepath.Join(t.TempDir(), "consumer-home")
 	if producerHome == consumerHome {
@@ -390,6 +423,7 @@ func runExactBinaryCLIVertical(t *testing.T, binary, robotFile, producerHome str
 	if published.ObjectCount == 0 {
 		t.Fatal("exact RCC binary published an empty artifact")
 	}
+	assertPortableRequiredLibraries(t, filesystem, published.ArtifactDigest)
 
 	consumerHome := filepath.Join(t.TempDir(), "consumer-home")
 	if consumerHome == producerHome {
@@ -778,7 +812,7 @@ func assertIndependentWorkerCapabilities(t *testing.T, receipt *CompatibilityRec
 }
 
 func exactNativeProofProgram() string {
-	return "import _sqlite3,json,os,pathlib,sqlite3,sys; assert os.environ['CONDA_OFFLINE'] == 'true'; assert os.environ['MAMBA_OFFLINE'] == 'true'; assert os.environ['PIP_NO_INDEX'] == '1'; assert os.environ['UV_NO_INDEX'] == '1'; connection=sqlite3.connect(':memory:'); connection.execute('create table proof (value text)'); connection.execute(\"insert into proof values ('native')\"); pathlib.Path(sys.argv[1]).write_text(json.dumps({'nativeImport':'sqlite3','nativeExtension':_sqlite3.__file__,'sqliteVersion':sqlite3.sqlite_version,'sqliteValue':connection.execute('select value from proof').fetchone()[0]}))"
+	return "import _sqlite3,json,os,pathlib,sqlite3,sys; assert os.environ['CONDA_OFFLINE'] == 'true'; assert os.environ['MAMBA_OFFLINE'] == 'true'; assert os.environ['PIP_NO_INDEX'] == '1'; assert os.environ['UV_NO_INDEX'] == '1'; connection=sqlite3.connect(':memory:'); connection.execute('create table proof (value text)'); connection.execute(\"insert into proof values ('native')\"); pathlib.Path(sys.argv[1]).write_text(json.dumps({'nativeImport':'sqlite3','nativeExtension':getattr(_sqlite3,'__file__',None) or sys.executable,'sqliteVersion':sqlite3.sqlite_version,'sqliteValue':connection.execute('select value from proof').fetchone()[0]}))"
 }
 
 func readExactNativeProof(t *testing.T, path string) map[string]string {
@@ -907,6 +941,28 @@ func exactLeaseReleased(home string, digest environmentartifact.Digest, leaseID 
 	return os.IsNotExist(err)
 }
 
+// Linux required libraries are sonames; a path or dynamic token would
+// describe the producer's filesystem rather than the consumer's contract.
+func assertPortableRequiredLibraries(t *testing.T, provider *artifactprovider.Filesystem, digest environmentartifact.Digest) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return
+	}
+	manifestBytes, err := provider.ResolveManifest(context.Background(), digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := environmentartifact.DecodeManifest(manifestBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, library := range manifest.Requirements.Compatibility.OS.RequiredLibraries {
+		if strings.ContainsAny(library, "/$") {
+			t.Fatalf("published required library is not a portable name: %q", library)
+		}
+	}
+}
+
 func mutateManifestForMismatch(t *testing.T, provider *artifactprovider.Filesystem, original environmentartifact.Digest) (environmentartifact.Manifest, []byte) {
 	return mutateManifest(t, provider, original, func(compatibility *environmentartifact.CompatibilityRequirements) {
 		compatibility.CPU.RequiredFeatures = []string{"rcc-real-acceptance-impossible-feature"}
@@ -978,7 +1034,7 @@ func TestRealCurrentRCCAtoBConsumer(t *testing.T) {
 			ArtifactDigest: result.ArtifactDigest, ID: result.MaterializationID, Path: result.Path, CacheHit: result.CacheHit,
 		}
 		handle, child, err := Execute(context.Background(), NewLocalMaterializer(), materialization, []string{
-			"python", "-c", "import _sqlite3,json,os,pathlib,sqlite3,sys; assert os.environ['CONDA_OFFLINE'] == 'true'; assert os.environ['MAMBA_OFFLINE'] == 'true'; assert os.environ['PIP_NO_INDEX'] == '1'; assert os.environ['UV_NO_INDEX'] == '1'; connection=sqlite3.connect(':memory:'); connection.execute('create table proof (value text)'); connection.execute(\"insert into proof values ('native')\"); pathlib.Path(sys.argv[1]).write_text(json.dumps({'nativeImport':'sqlite3','nativeExtension':_sqlite3.__file__,'sqliteVersion':sqlite3.sqlite_version,'sqliteValue':connection.execute('select value from proof').fetchone()[0]}))", os.Getenv("RCC_REAL_PROOF_FILE"),
+			"python", "-c", exactNativeProofProgram(), os.Getenv("RCC_REAL_PROOF_FILE"),
 		})
 		if err != nil || child.ExitCode != 0 {
 			t.Fatalf("offline materialized Python execution = %+v, %v", child, err)

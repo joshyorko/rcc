@@ -86,9 +86,10 @@ func verifyProviderOwnership(root string, before map[string]providerFile, instal
 	if err != nil {
 		return nil, err
 	}
-	for path, original := range before {
+	for _, path := range sortedProviderPaths(before) {
+		original := before[path]
 		if current, ok := after[path]; !ok || current.mode != original.mode || current.digest != original.digest || !os.SameFile(current.info, original.info) {
-			return nil, fmt.Errorf("PyPI install changed preexisting path %s", path)
+			return nil, fmt.Errorf("PyPI install changed preexisting path %s; use the owning provider to update it", path)
 		}
 	}
 	absoluteRoot, err := filepath.EvalSymlinks(root)
@@ -99,7 +100,8 @@ func verifyProviderOwnership(root string, before map[string]providerFile, instal
 	if err != nil {
 		return nil, err
 	}
-	for path, entry := range after {
+	for _, path := range sortedProviderPaths(after) {
+		entry := after[path]
 		if _, existed := before[path]; existed || entry.mode&os.ModeSymlink == 0 {
 			continue
 		}
@@ -116,12 +118,12 @@ func verifyProviderOwnership(root string, before map[string]providerFile, instal
 			return nil, fmt.Errorf("new symlink escapes prefix: %s", path)
 		}
 	}
-	owned, err := existingProviderPackages(root, before, installRoots)
+	owned, err := existingPythonDistributionOwners(root, before, installRoots)
 	if err != nil {
 		return nil, err
 	}
 	installedSet := map[string]bool{}
-	for path := range after {
+	for _, path := range sortedProviderPaths(after) {
 		if _, existed := before[path]; existed {
 			continue
 		}
@@ -132,7 +134,7 @@ func verifyProviderOwnership(root string, before map[string]providerFile, instal
 			}
 			for _, name := range names {
 				if owned[name] {
-					return nil, fmt.Errorf("PyPI installed package %s collides with an existing package", name)
+					return nil, fmt.Errorf("PyPI installed package %s collides with an existing Python distribution; use the owning provider to update it", name)
 				}
 				installedSet[name] = true
 			}
@@ -146,6 +148,15 @@ func verifyProviderOwnership(root string, before map[string]providerFile, instal
 	return installed, nil
 }
 
+func sortedProviderPaths(files map[string]providerFile) []string {
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 var providerNameSeparator = regexp.MustCompile(`[-_.]+`)
 
 func providerPackageName(requirement string) string {
@@ -155,33 +166,6 @@ func providerPackageName(requirement string) string {
 	name = strings.SplitN(name, "!", 2)[0]
 	name = strings.SplitN(name, "~", 2)[0]
 	return providerNameSeparator.ReplaceAllString(strings.ToLower(name), "-")
-}
-
-func condaOwnedPackages(root string) (map[string]bool, error) {
-	owned := map[string]bool{}
-	entries, err := os.ReadDir(filepath.Join(root, "conda-meta"))
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(root, "conda-meta", entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		var meta struct {
-			Name string `json:"name"`
-		}
-		if err = json.Unmarshal(data, &meta); err != nil {
-			return nil, err
-		}
-		if meta.Name != "" {
-			owned[providerPackageName(meta.Name)] = true
-		}
-	}
-	return owned, nil
 }
 
 // providerInstallRoots returns the staged interpreter's purelib and platlib
@@ -297,12 +281,9 @@ func isInstalledMetadata(path string, roots map[string]bool) bool {
 	return strings.HasSuffix(name, ".dist-info") || strings.HasSuffix(name, ".egg-info")
 }
 
-func existingProviderPackages(root string, before map[string]providerFile, installRoots map[string]bool) (map[string]bool, error) {
-	owned, err := condaOwnedPackages(root)
-	if err != nil {
-		return nil, err
-	}
-	for path := range before {
+func existingPythonDistributionOwners(root string, before map[string]providerFile, installRoots map[string]bool) (map[string]bool, error) {
+	owned := map[string]bool{}
+	for _, path := range sortedProviderPaths(before) {
 		if !isInstalledMetadata(path, installRoots) {
 			continue
 		}
@@ -318,16 +299,15 @@ func existingProviderPackages(root string, before map[string]providerFile, insta
 }
 
 func checkProviderCollisions(root string, packages []string, before map[string]providerFile, installRoots map[string]bool) error {
-	owned, err := existingProviderPackages(root, before, installRoots)
+	owned, err := existingPythonDistributionOwners(root, before, installRoots)
 	if err != nil {
 		return err
 	}
 	for _, pkg := range packages {
 		name := providerPackageName(pkg)
 		if owned[name] {
-			return fmt.Errorf("PyPI package %s collides with an existing package", name)
+			return fmt.Errorf("PyPI package %s collides with an existing Python distribution; use the owning provider to update it", name)
 		}
-		owned[name] = true
 	}
 	return nil
 }
