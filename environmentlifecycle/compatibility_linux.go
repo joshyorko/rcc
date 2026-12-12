@@ -88,11 +88,17 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 	expand := func(origin string, values []string) []string {
 		var result []string
 		for _, value := range values {
+			if value == "" {
+				continue
+			}
 			for _, directory := range strings.Split(value, ":") {
 				if expanded, ok := linuxExpandOrigin(directory, origin); ok && filepath.IsAbs(expanded) {
 					resolved, err := filepath.EvalSymlinks(expanded)
 					if err == nil && linuxPathWithin(root, resolved) {
 						result = append(result, resolved)
+						continue
+					}
+					if errors.Is(err, syscall.ENOTDIR) && linuxBlockedByFile(root, expanded) {
 						continue
 					}
 					var pathErr *os.PathError
@@ -108,13 +114,25 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 	var recorded []string
 	for _, entry := range conda.LoadActivationEnvironment(root) {
 		if name, value, found := strings.Cut(entry, "="); found && name == "LD_LIBRARY_PATH" {
-			recorded = expand("", []string{strings.ReplaceAll(value, ";", ":")})
+			recorded = []string{strings.ReplaceAll(value, ";", ":")}
 		}
 	}
 	var candidates []string
+	var levels []string
 	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if runtime.GOARCH == "amd64" && entry.Name() == "glibc-hwcaps" {
+			for _, level := range []string{"x86-64-v2", "x86-64-v3", "x86-64-v4"} {
+				if _, err := os.Lstat(filepath.Join(path, level)); err == nil {
+					if !slices.Contains(levels, level) {
+						levels = append(levels, level)
+					}
+				} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+					return err
+				}
+			}
 		}
 		if _, bundled := bundledEntryName(root, path, entry); bundled {
 			candidates = append(candidates, path)
@@ -149,10 +167,43 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 			}
 		}
 	}
-	if err := resolver.inventory(objects); err != nil {
-		return nil, "", err
+	// A worker's CPU and glibc mask can differ from the builder's. Each
+	// selection needs its own loaded objects, including transitive imports.
+	slices.Sort(levels)
+	for mask := 0; mask < 1<<len(levels); mask++ {
+		resolver.subdirs = nil
+		for i := len(levels) - 1; i >= 0; i-- {
+			if mask&(1<<i) != 0 {
+				resolver.subdirs = append(resolver.subdirs, "glibc-hwcaps/"+levels[i])
+			}
+		}
+		resolver.subdirs = append(resolver.subdirs, "")
+		if err := resolver.inventory(objects); err != nil {
+			return nil, "", err
+		}
 	}
 	return canonicalStrings(resolver.required), maximumGLIBC, nil
+}
+
+// EvalSymlinks may return ENOTDIR without identifying the failing component.
+// Only a file inside the artifact proves the directory is absent on every worker.
+func linuxBlockedByFile(root, path string) bool {
+	for {
+		dir, _ := filepath.Split(strings.TrimRight(path, "/"))
+		if dir == "" || dir == "/" {
+			return false
+		}
+		path = strings.TrimRight(dir, "/")
+		resolved, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil || !linuxPathWithin(root, resolved) {
+			return false
+		}
+		info, err := os.Stat(resolved)
+		return err == nil && info.Mode().IsRegular()
+	}
 }
 
 func linuxInspectELF(file *elf.File, path string, expand func(string, []string) []string) (linuxELFObject, error) {
@@ -360,6 +411,7 @@ func linuxExpandOrigin(value, origin string) (string, bool) {
 
 type linuxResolver struct {
 	root     string
+	subdirs  []string
 	recorded []string
 	expand   func(string, []string) []string
 	objects  map[string]linuxELFObject
@@ -382,8 +434,9 @@ type linuxNamespace struct {
 
 func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 	type caller struct {
-		inherited []string
-		linked    map[string]bool
+		activation []string
+		inherited  []string
+		linked     map[string]bool
 	}
 	var callers []caller
 	linked := make(map[string]bool)
@@ -391,6 +444,14 @@ func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 		if !program.program {
 			continue
 		}
+		info, err := os.Stat(program.path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&0o111 == 0 {
+			continue
+		}
+		activation := it.expand(program.origin, it.recorded)
 		process := newLinuxNamespace()
 		var paths [][]string
 		collect := func(o linuxELFObject, inherited []string) {
@@ -399,21 +460,15 @@ func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 				paths = append(paths, inherited)
 			}
 		}
-		if err := it.walk(linuxLoad{object: program}, process, collect); err != nil {
+		if err := it.walk(linuxLoad{object: program}, process, activation, collect); err != nil {
 			return err
 		}
-		info, err := os.Stat(program.path)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&0111 != 0 {
-			for _, dirs := range paths {
-				callers = append(callers, caller{dirs, process.files})
-			}
+		for _, dirs := range paths {
+			callers = append(callers, caller{activation, dirs, process.files})
 		}
 	}
 	if len(callers) == 0 {
-		callers = append(callers, caller{nil, linked})
+		callers = append(callers, caller{it.expand("", it.recorded), nil, linked})
 	}
 	// A dlopen import identifies a possible search path, but DT_NEEDED does
 	// not identify which plugin that process opens. Check the plugin's own
@@ -423,13 +478,15 @@ func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 		if o.program || len(o.needed) == 0 {
 			continue
 		}
-		var checked [][]string
+		var checked []caller
 		for _, c := range callers {
-			if c.linked[o.realPath] || slices.ContainsFunc(checked, func(dirs []string) bool { return slices.Equal(dirs, c.inherited) }) {
+			if c.linked[o.realPath] || slices.ContainsFunc(checked, func(other caller) bool {
+				return slices.Equal(other.inherited, c.inherited) && slices.Equal(other.activation, c.activation)
+			}) {
 				continue
 			}
-			checked = append(checked, c.inherited)
-			if err := it.walk(linuxLoad{o, c.inherited}, newLinuxNamespace(), nil); err != nil {
+			checked = append(checked, c)
+			if err := it.walk(linuxLoad{o, c.inherited}, newLinuxNamespace(), c.activation, nil); err != nil {
 				return err
 			}
 		}
@@ -439,7 +496,7 @@ func (it *linuxResolver) inventory(objects []linuxELFObject) error {
 
 // Follow DT_NEEDED in loader order. The object that first brings a dependency
 // into a process determines its ancestor chain; subsequent imports reuse it.
-func (it *linuxResolver) walk(first linuxLoad, process linuxNamespace, visit func(linuxELFObject, []string)) error {
+func (it *linuxResolver) walk(first linuxLoad, process linuxNamespace, activation []string, visit func(linuxELFObject, []string)) error {
 	queue := []linuxLoad{first}
 	process.files[first.object.realPath] = true
 	for len(queue) > 0 {
@@ -460,7 +517,7 @@ func (it *linuxResolver) walk(first linuxLoad, process linuxNamespace, visit fun
 		if o.hasRunpath {
 			search = nil
 		}
-		search = slices.Concat(search, it.recorded, o.runpath)
+		search = slices.Concat(search, activation, o.runpath)
 		importer, err := elf.Open(o.path)
 		if err != nil {
 			return err
@@ -546,16 +603,18 @@ func (it linuxResolver) resolve(importer *elf.File, object linuxELFObject, libra
 		if directory == "" {
 			return "", nil
 		}
-		candidate := filepath.Join(directory, library)
-		bundled, found, err := it.provides(importer, object, candidate, library)
-		if err != nil {
-			return "", err
-		}
-		if bundled {
-			return candidate, nil
-		}
-		if found {
-			return "", nil
+		for _, subdir := range it.subdirs {
+			candidate := filepath.Join(directory, subdir, library)
+			bundled, found, err := it.provides(importer, object, candidate, library)
+			if err != nil {
+				return "", err
+			}
+			if bundled {
+				return candidate, nil
+			}
+			if found {
+				return "", nil
+			}
 		}
 	}
 	return "", nil
