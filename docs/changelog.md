@@ -1,6 +1,22 @@
 # rcc change log
 ## Unreleased
 
+<a name="v18201"></a>
+## v18.20.1 (date: 12.12.2026)
+
+- Compare requested and installed dependencies across provider layers, including
+  version conflicts, missing packages and the provider that installed each package.
+- Activate provider settings before Python checks and post-install commands.
+  Preserve those settings when moving environments. Allow unrelated Conda and
+  Python packages to share a name while protecting existing files (GH#318, PR#321).
+- Pin an exact `uv` version across supported platforms using a layer's `version`
+  or the `rcc.uv-version` shorthand. See [package providers](package-providers.md)
+  for tool verification and offline cache requirements (GH#320, PR#321).
+- Check Linux artifact libraries in each program's search order, including
+  inherited paths and optimized glibc libraries on amd64. Publication can reject
+  a bundled library whose required versions cannot be verified. See
+  [artifact compatibility](environment-artifact-compatibility.md) (GH#323, PR#325).
+
 <a name="v18200"></a>
 ## v18.20.0 (date: 29.11.2026)
 
