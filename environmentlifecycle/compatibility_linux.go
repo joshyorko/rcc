@@ -112,9 +112,21 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 		}
 	}
 	var candidates []string
+	var levels []string
 	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if runtime.GOARCH == "amd64" && entry.Name() == "glibc-hwcaps" {
+			for _, level := range []string{"x86-64-v2", "x86-64-v3", "x86-64-v4"} {
+				if _, err := os.Lstat(filepath.Join(path, level)); err == nil {
+					if !slices.Contains(levels, level) {
+						levels = append(levels, level)
+					}
+				} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+					return err
+				}
+			}
 		}
 		if _, bundled := bundledEntryName(root, path, entry); bundled {
 			candidates = append(candidates, path)
@@ -149,8 +161,20 @@ func linuxNativeRequirements(root string) ([]string, string, error) {
 			}
 		}
 	}
-	if err := resolver.inventory(objects); err != nil {
-		return nil, "", err
+	// A worker's CPU and glibc mask can differ from the builder's. Each
+	// selection needs its own loaded objects, including transitive imports.
+	slices.Sort(levels)
+	for mask := 0; mask < 1<<len(levels); mask++ {
+		resolver.subdirs = nil
+		for i := len(levels) - 1; i >= 0; i-- {
+			if mask&(1<<i) != 0 {
+				resolver.subdirs = append(resolver.subdirs, "glibc-hwcaps/"+levels[i])
+			}
+		}
+		resolver.subdirs = append(resolver.subdirs, "")
+		if err := resolver.inventory(objects); err != nil {
+			return nil, "", err
+		}
 	}
 	return canonicalStrings(resolver.required), maximumGLIBC, nil
 }
@@ -360,6 +384,7 @@ func linuxExpandOrigin(value, origin string) (string, bool) {
 
 type linuxResolver struct {
 	root     string
+	subdirs  []string
 	recorded []string
 	expand   func(string, []string) []string
 	objects  map[string]linuxELFObject
@@ -546,16 +571,18 @@ func (it linuxResolver) resolve(importer *elf.File, object linuxELFObject, libra
 		if directory == "" {
 			return "", nil
 		}
-		candidate := filepath.Join(directory, library)
-		bundled, found, err := it.provides(importer, object, candidate, library)
-		if err != nil {
-			return "", err
-		}
-		if bundled {
-			return candidate, nil
-		}
-		if found {
-			return "", nil
+		for _, subdir := range it.subdirs {
+			candidate := filepath.Join(directory, subdir, library)
+			bundled, found, err := it.provides(importer, object, candidate, library)
+			if err != nil {
+				return "", err
+			}
+			if bundled {
+				return candidate, nil
+			}
+			if found {
+				return "", nil
+			}
 		}
 	}
 	return "", nil

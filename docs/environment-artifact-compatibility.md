@@ -56,6 +56,13 @@ activation paths and then its own RUNPATH for direct imports. RUNPATH is never
 passed to a child. When a library is already loaded under the requested name,
 subsequent imports check that selected copy against their version requirements.
 
+On Linux amd64, glibc may select an optimized library from
+`glibc-hwcaps/x86-64-v4`, `x86-64-v3`, or `x86-64-v2` before the base
+copy in each directory. RCC checks the base search and every combination of
+these levels present in the artifact. Each search follows its own dependencies.
+An incompatible selected copy blocks publication even on a builder that cannot
+use that optimization. Direct path imports bypass this search.
+
 An earlier external or process-dependent directory can shadow a later bundled
 library. In that case the library stays on the host requirements list.
 `$ORIGIN` and `${ORIGIN}` use the resolved executable path for a program and
