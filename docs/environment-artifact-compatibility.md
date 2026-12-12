@@ -52,7 +52,10 @@ use different versions of a private library with the same name.
 For an import without `DT_RUNPATH`, RCC searches the importer's `DT_RPATH`
 and then its loaders' inherited RPATHs, nearest first. Recorded
 `LD_LIBRARY_PATH` follows. If the importer has RUNPATH, it uses the recorded
-activation paths and then its own RUNPATH for direct imports. RUNPATH is never
+activation paths and then its own RUNPATH for direct imports. An empty
+`LD_LIBRARY_PATH` adds no directories. Within a nonempty list, empty entries
+depend on the working directory. Activation expands `$ORIGIN` relative to
+the executable for all of its dependencies. RUNPATH is never
 passed to a child. When a library is already loaded under the requested name,
 subsequent imports check that selected copy against their version requirements.
 
@@ -80,7 +83,8 @@ claiming that a host library could repair it.
 A sectionless importer can declare GNU version requirements in its dynamic
 table. If those requirements name a selected bundled library and RCC cannot
 verify its versions, publication fails. A matching library can therefore
-require section metadata to pass publication.
+require section metadata to pass publication. The selected provider must
+also expose the required GNU version definitions through its ELF sections.
 These structural and version checks do not prove that every required symbol is
 exported. Unversioned ELF imports do not identify their providing library; their
 resolution can also depend on the executable or global loader scope.

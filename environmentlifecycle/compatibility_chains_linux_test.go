@@ -73,6 +73,8 @@ func TestLinuxNativeRequirementsPerLoaderChain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// These fixtures link only the standard C and dynamic-loader libraries.
+		worker.OS.Libraries = []string{"libc.so.6", "libdl.so.2"}
 		if err := environmentartifact.EvaluateCompatibility(required, worker); err != nil {
 			t.Fatalf("worker rejected working chain with requirements %v: %v", required.OS.RequiredLibraries, err)
 		}

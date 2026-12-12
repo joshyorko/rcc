@@ -25,6 +25,9 @@ func TestLinuxNativeRequirementsFollowLoaderSearch(t *testing.T) {
 		{name: "origin RUNPATH", rpath: "$ORIGIN/../lib", libraryDirectory: "lib", run: true},
 		{name: "origin RPATH", rpath: "old:$ORIGIN/../lib", libraryDirectory: "lib", run: true},
 		{name: "recorded activation", activation: "lib", libraryDirectory: "lib", run: true},
+		{name: "empty activation", rpath: "$ORIGIN/../lib", libraryDirectory: "lib", run: true, mutate: "empty-activation"},
+		{name: "activation origin", activation: "$ORIGIN/../lib", libraryDirectory: "lib", run: true},
+		{name: "internal file blocks subdirectory", rpath: "$ORIGIN/../notadir/sub:$ORIGIN/../lib", libraryDirectory: "lib", run: true, mutate: "notadir"},
 		{name: "unsupported origin token", rpath: "$ORIGIN_UNKNOWN/../lib", libraryDirectory: "lib", required: true},
 		{name: "origin braces", rpath: "${ORIGIN}/../lib", libraryDirectory: "lib", run: true},
 		{name: "first configured directory wins", rpath: "$ORIGIN/../lib:/unknown", libraryDirectory: "lib", run: true},
@@ -40,8 +43,12 @@ func TestLinuxNativeRequirementsFollowLoaderSearch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, executable, library := linuxCompatibilityFixture(t, tc.libraryDirectory, tc.rpath, "")
 			t.Setenv("LD_LIBRARY_PATH", filepath.Dir(library))
-			if tc.activation != "" {
-				content, _ := json.Marshal(map[string]string{"LD_LIBRARY_PATH": filepath.Join(root, tc.activation)})
+			activation := tc.activation
+			if activation == "lib" {
+				activation = filepath.Join(root, activation)
+			}
+			if activation != "" || tc.mutate == "empty-activation" {
+				content, _ := json.Marshal(map[string]string{"LD_LIBRARY_PATH": activation})
 				if err := os.WriteFile(filepath.Join(root, "rcc_activate.json"), content, 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -101,10 +108,7 @@ func TestLinuxNativeRequirementsFollowLoaderSearch(t *testing.T) {
 				t.Fatalf("requirements = %v, want fixture required=%v", required, tc.required)
 			}
 			command := exec.Command(executable)
-			command.Env = []string{"LD_LIBRARY_PATH="}
-			if tc.activation != "" {
-				command.Env = []string{"LD_LIBRARY_PATH=" + filepath.Join(root, tc.activation)}
-			}
+			command.Env = []string{"LD_LIBRARY_PATH=" + activation}
 			output, runErr := command.CombinedOutput()
 			if (runErr == nil) != tc.run {
 				t.Fatalf("loader run = %v: %s", runErr, output)
@@ -209,6 +213,26 @@ func runLinuxCompatibilityCompiler(t *testing.T, arguments ...string) {
 	command := exec.Command(compiler, arguments...)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("compile native loader fixture: %v: %s", err, output)
+	}
+}
+
+func TestLinuxNonExecutableIsNotAProcessRoot(t *testing.T) {
+	root, app, lib := linuxCompatibilityFixture(t, "lib", "$ORIGIN/../lib", "FIXTURE_2")
+	compileLinuxCompatibilityLibrary(t, lib, "FIXTURE_1")
+	if err := os.Chmod(app, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := linuxNativeRequirements(root); err != nil {
+		t.Fatalf("non-executable fixture contributed an invalid process: %v", err)
+	}
+	if err := os.Chmod(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lib, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := linuxNativeRequirements(root); err == nil || !strings.Contains(err.Error(), "FIXTURE_2") {
+		t.Fatalf("executable's incompatible non-executable dependency was missed: %v", err)
 	}
 }
 
@@ -519,25 +543,25 @@ func TestLinuxNativeRequirementsInheritedRPATHMatchesLoader(t *testing.T) {
 	app := write("app.c", "int mid(void); int main(void){return mid()==7?0:1;}")
 	mainSource := write("main.c", "int foo(void); int main(void){return foo()==7?0:1;}")
 	const rpath = "-Wl,--disable-new-dtags,-rpath,"
-	compile := func(out string, arguments ...string) string {
+	compile := func(t *testing.T, out string, arguments ...string) string {
 		if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		runLinuxCompatibilityCompiler(t, append(arguments, "-o", out)...)
 		return out
 	}
-	libfoo := func(root string) {
-		compile(filepath.Join(root, "lib/libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,libfoo.so.1")
+	libfoo := func(t *testing.T, root string) {
+		compile(t, filepath.Join(root, "lib/libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,libfoo.so.1")
 	}
-	plugin := func(root string, extra ...string) string {
-		return compile(filepath.Join(root, "plugins/plug.so"), append([]string{"-shared", "-fPIC", plug, "-L" + filepath.Join(root, "lib"), "-l:libfoo.so.1"}, extra...)...)
+	plugin := func(t *testing.T, root string, extra ...string) string {
+		return compile(t, filepath.Join(root, "plugins/plug.so"), append([]string{"-shared", "-fPIC", plug, "-L" + filepath.Join(root, "lib"), "-l:libfoo.so.1"}, extra...)...)
 	}
-	hostIn := func(root, name, flag string) string {
+	hostIn := func(t *testing.T, root, name, flag string) string {
 		arguments := []string{host, "-ldl"}
 		if flag != "" {
 			arguments = append(arguments, flag)
 		}
-		return compile(filepath.Join(root, "bin", name), arguments...)
+		return compile(t, filepath.Join(root, "bin", name), arguments...)
 	}
 	type run struct {
 		argv []string
@@ -545,60 +569,60 @@ func TestLinuxNativeRequirementsInheritedRPATHMatchesLoader(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name     string
-		build    func(root string) []run
+		build    func(t *testing.T, root string) []run
 		required bool
 	}{
-		{"plugin cannot borrow a library's RPATH", func(root string) []run {
-			libfoo(root)
-			compile(filepath.Join(root, "other/libb.so"), "-shared", "-fPIC", mid, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1", rpath+"$ORIGIN/../lib")
-			return []run{{[]string{hostIn(root, "host", rpath+"$ORIGIN/../other"), plugin(root)}, false}}
+		{"plugin cannot borrow a library's RPATH", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			compile(t, filepath.Join(root, "other/libb.so"), "-shared", "-fPIC", mid, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1", rpath+"$ORIGIN/../lib")
+			return []run{{[]string{hostIn(t, root, "host", rpath+"$ORIGIN/../other"), plugin(t, root)}, false}}
 		}, true},
-		{"dlopen plugin inherits its only program's RPATH", func(root string) []run {
-			libfoo(root)
-			return []run{{[]string{hostIn(root, "host", rpath+"$ORIGIN/../lib"), plugin(root)}, true}}
+		{"dlopen plugin inherits its only program's RPATH", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			return []run{{[]string{hostIn(t, root, "host", rpath+"$ORIGIN/../lib"), plugin(t, root)}, true}}
 		}, false},
-		{"second loading program without RPATH", func(root string) []run {
-			libfoo(root)
-			p := plugin(root)
-			return []run{{[]string{hostIn(root, "host", rpath+"$ORIGIN/../lib"), p}, true}, {[]string{hostIn(root, "host2", ""), p}, false}}
+		{"second loading program without RPATH", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			p := plugin(t, root)
+			return []run{{[]string{hostIn(t, root, "host", rpath+"$ORIGIN/../lib"), p}, true}, {[]string{hostIn(t, root, "host2", ""), p}, false}}
 		}, true},
-		{"leaf program cannot load environment objects", func(root string) []run {
-			libfoo(root)
-			return []run{{[]string{hostIn(root, "host", rpath+"$ORIGIN/../lib"), plugin(root)}, true}, {[]string{compile(filepath.Join(root, "bin/leaf"), leaf)}, true}}
+		{"leaf program cannot load environment objects", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			return []run{{[]string{hostIn(t, root, "host", rpath+"$ORIGIN/../lib"), plugin(t, root)}, true}, {[]string{compile(t, filepath.Join(root, "bin/leaf"), leaf)}, true}}
 		}, false},
-		{"program loading through an environment library", func(root string) []run {
-			libfoo(root)
-			h := hostIn(root, "host", rpath+"$ORIGIN/../lib")
-			compile(filepath.Join(root, "lib2/libloader.so"), "-shared", "-fPIC", loader, "-ldl")
-			h3 := compile(filepath.Join(root, "bin/host3"), host3, "-L"+filepath.Join(root, "lib2"), "-l:libloader.so", rpath+"$ORIGIN/../lib2")
-			p := plugin(root)
+		{"program loading through an environment library", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			h := hostIn(t, root, "host", rpath+"$ORIGIN/../lib")
+			compile(t, filepath.Join(root, "lib2/libloader.so"), "-shared", "-fPIC", loader, "-ldl")
+			h3 := compile(t, filepath.Join(root, "bin/host3"), host3, "-L"+filepath.Join(root, "lib2"), "-l:libloader.so", rpath+"$ORIGIN/../lib2")
+			p := plugin(t, root)
 			return []run{{[]string{h, p}, true}, {[]string{h3, p}, false}}
 		}, true},
-		{"non-executable program file is not a loader", func(root string) []run {
-			libfoo(root)
-			fixture := hostIn(root, "fixture.elf", "")
+		{"non-executable program file is not a loader", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			fixture := hostIn(t, root, "fixture.elf", "")
 			if err := os.Chmod(fixture, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			return []run{{[]string{hostIn(root, "host", rpath+"$ORIGIN/../lib"), plugin(root)}, true}}
+			return []run{{[]string{hostIn(t, root, "host", rpath+"$ORIGIN/../lib"), plugin(t, root)}, true}}
 		}, false},
-		{"needed library inherits program RPATH", func(root string) []run {
-			libfoo(root)
-			compile(filepath.Join(root, "lib/libmid.so"), "-shared", "-fPIC", mid, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1")
-			return []run{{[]string{compile(filepath.Join(root, "bin/app"), app, "-L"+filepath.Join(root, "lib"), "-l:libmid.so", rpath+"$ORIGIN/../lib")}, true}}
+		{"needed library inherits program RPATH", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			compile(t, filepath.Join(root, "lib/libmid.so"), "-shared", "-fPIC", mid, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1")
+			return []run{{[]string{compile(t, filepath.Join(root, "bin/app"), app, "-L"+filepath.Join(root, "lib"), "-l:libmid.so", rpath+"$ORIGIN/../lib")}, true}}
 		}, false},
-		{"RUNPATH plugin does not inherit", func(root string) []run {
-			libfoo(root)
-			return []run{{[]string{hostIn(root, "host", rpath+"$ORIGIN/../lib"), plugin(root, "-Wl,--enable-new-dtags,-rpath,$ORIGIN/nowhere")}, false}}
+		{"RUNPATH plugin does not inherit", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			return []run{{[]string{hostIn(t, root, "host", rpath+"$ORIGIN/../lib"), plugin(t, root, "-Wl,--enable-new-dtags,-rpath,$ORIGIN/nowhere")}, false}}
 		}, true},
-		{"program cannot borrow another program's RPATH", func(root string) []run {
-			libfoo(root)
-			compile(filepath.Join(root, "bin/other"), mainSource, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1", rpath+"$ORIGIN/../lib")
-			return []run{{[]string{compile(filepath.Join(root, "bin/bare"), mainSource, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1")}, false}}
+		{"program cannot borrow another program's RPATH", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			compile(t, filepath.Join(root, "bin/other"), mainSource, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1", rpath+"$ORIGIN/../lib")
+			return []run{{[]string{compile(t, filepath.Join(root, "bin/bare"), mainSource, "-L"+filepath.Join(root, "lib"), "-l:libfoo.so.1")}, false}}
 		}, true},
-		{"shared object opened through alias keeps alias origin", func(root string) []run {
-			libfoo(root)
-			p := plugin(root, "-Wl,-rpath,$ORIGIN/../lib")
+		{"shared object opened through alias keeps alias origin", func(t *testing.T, root string) []run {
+			libfoo(t, root)
+			p := plugin(t, root, "-Wl,-rpath,$ORIGIN/../lib")
 			alias := filepath.Join(root, "elsewhere", "nested", "plug.so")
 			if err := os.MkdirAll(filepath.Dir(alias), 0700); err != nil {
 				t.Fatal(err)
@@ -606,27 +630,27 @@ func TestLinuxNativeRequirementsInheritedRPATHMatchesLoader(t *testing.T) {
 			if err := os.Symlink("../../plugins/plug.so", alias); err != nil {
 				t.Fatal(err)
 			}
-			h := hostIn(root, "host", "")
+			h := hostIn(t, root, "host", "")
 			return []run{{[]string{h, p}, true}, {[]string{h, alias}, false}}
 		}, true},
-		{"direct needed path follows symlink before dot dot", func(root string) []run {
+		{"direct needed path follows symlink before dot dot", func(t *testing.T, root string) []run {
 			if err := os.MkdirAll(filepath.Join(root, "nested", "deep"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Symlink("nested/deep", filepath.Join(root, "alias")); err != nil {
 				t.Fatal(err)
 			}
-			library := compile(filepath.Join(root, "nested", "lib", "libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,$ORIGIN/../alias/../lib/libfoo.so.1")
-			return []run{{[]string{compile(filepath.Join(root, "bin/app"), mainSource, library)}, true}}
+			library := compile(t, filepath.Join(root, "nested", "lib", "libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,$ORIGIN/../alias/../lib/libfoo.so.1")
+			return []run{{[]string{compile(t, filepath.Join(root, "bin/app"), mainSource, library)}, true}}
 		}, false},
-		{"direct $ORIGIN needed path", func(root string) []run {
-			compile(filepath.Join(root, "lib/libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,$ORIGIN/../lib/libfoo.so.1")
-			return []run{{[]string{compile(filepath.Join(root, "bin/app"), mainSource, filepath.Join(root, "lib/libfoo.so.1"))}, true}}
+		{"direct $ORIGIN needed path", func(t *testing.T, root string) []run {
+			compile(t, filepath.Join(root, "lib/libfoo.so.1"), "-shared", "-fPIC", foo, "-Wl,-soname,$ORIGIN/../lib/libfoo.so.1")
+			return []run{{[]string{compile(t, filepath.Join(root, "bin/app"), mainSource, filepath.Join(root, "lib/libfoo.so.1"))}, true}}
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			for _, step := range tc.build(root) {
+			for _, step := range tc.build(t, root) {
 				command := exec.Command(step.argv[0], step.argv[1:]...)
 				command.Env = []string{"LD_LIBRARY_PATH="}
 				if output, err := command.CombinedOutput(); (err == nil) != step.ok {
