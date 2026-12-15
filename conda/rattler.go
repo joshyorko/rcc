@@ -26,34 +26,55 @@ var rattlerHelperSHA256 string
 
 func installRattlerLayer(prefix string, layer ProviderLayer) error {
 	common.Log("Rattler disables Conda link scripts; use micromamba for packages that require them.")
+	var action, document string
+	if active := activeLock.Load(); active != nil {
+		if layer.Policy != active.policy {
+			return errors.New("locked provider policy mismatch")
+		}
+		action, document = "install", active.document
+	}
+	_, err := invokeRattler(prefix, layer, action, rattlerSubdir(), document)
+	return err
+}
+
+func invokeRattler(prefix string, layer ProviderLayer, operation, platform, document string) (string, error) {
 	verified, err := providerExecutable(layer)
 	if err != nil {
-		return err
+		return "", err
 	}
 	channels, network, err := rattlerChannels(layer.Channels)
 	if err != nil {
-		return err
+		return "", err
 	}
-	platform := rattlerSubdir()
 	if platform == "" {
-		return errors.New("unsupported Rattler platform")
+		return "", errors.New("unsupported Rattler platform")
 	}
 	private, err := os.MkdirTemp("", "rcc-rattler-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = os.RemoveAll(private) }()
 	cache := filepath.Join(common.Product.Home(), "rattler-cache")
 	if err := os.MkdirAll(cache, 0o700); err != nil {
-		return fmt.Errorf("create Rattler cache: %w", err)
+		return "", fmt.Errorf("create Rattler cache: %w", err)
 	}
-	request, err := json.Marshal(map[string]interface{}{"protocol": 1, "prefix": prefix, "cache": cache, "platform": platform, "network": network, "channels": channels, "packages": layer.Packages})
+	body := map[string]interface{}{"protocol": 1, "prefix": prefix, "cache": cache, "platform": platform, "network": network, "channels": channels, "packages": layer.Packages}
+	var args []string
+	if operation != "" {
+		args = []string{"dependency-lock"}
+		body["protocol"] = 2
+		body["operation"] = operation
+		if document != "" {
+			body["lock"] = document
+		}
+	}
+	request, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, verified)
+	cmd := exec.CommandContext(ctx, verified, args...)
 	cmd.Dir = private
 	cmd.Env = []string{"HOME=" + private, "TMPDIR=" + private, "TEMP=" + private, "TMP=" + private}
 	if runtime.GOOS == "windows" {
@@ -62,10 +83,29 @@ func installRattlerLayer(prefix string, layer ProviderLayer) error {
 	cmd.Stdin = bytes.NewReader(request)
 	diagnostic := &boundedRattlerOutput{}
 	cmd.Stderr = diagnostic
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("rattler install: %w (%s)", err, rattlerDiagnostic(diagnostic.buf.String()))
+	var result boundedLockDocument
+	if operation == "resolve" {
+		cmd.Stdout = &result
 	}
-	return nil
+	if err := cmd.Run(); err != nil {
+		if operation != "" {
+			return "", fmt.Errorf("rattler lock %s: %w (%s)", operation, err, rattlerDiagnostic(diagnostic.buf.String()))
+		}
+		return "", fmt.Errorf("rattler install: %w (%s)", err, rattlerDiagnostic(diagnostic.buf.String()))
+	}
+	if operation == "resolve" && (result.buf.Len() == 0 || result.buf.Len() > maxLockBytes) {
+		return "", errors.New("invalid or oversized lock document")
+	}
+	return result.buf.String(), nil
+}
+
+type boundedLockDocument struct{ buf bytes.Buffer }
+
+func (b *boundedLockDocument) Write(p []byte) (int, error) {
+	if len(p) > maxLockBytes-b.buf.Len() {
+		return 0, errors.New("lock document too large")
+	}
+	return b.buf.Write(p)
 }
 
 // Capture a bounded prefix without allowing helper output to exhaust memory.

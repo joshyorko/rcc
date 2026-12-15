@@ -130,5 +130,9 @@ func ReadPackageCondaYaml(filename string, devDependencies bool) (*Environment, 
 		return nil, fmt.Errorf("%q: %w", filename, err)
 	}
 
-	return ReadPackageCondaYamlFromContents(content, filename, devDependencies)
+	env, err := ReadPackageCondaYamlFromContents(content, filename, devDependencies)
+	if active := activeLock.Load(); err == nil && active != nil {
+		err = active.bind(env)
+	}
+	return env, err
 }

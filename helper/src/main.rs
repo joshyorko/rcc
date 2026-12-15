@@ -1,3 +1,4 @@
+mod locking;
 use anyhow::{Context, Result, bail};
 use rattler::install::{ExternalSymlinkPolicy, Installer, LinkOptions};
 use rattler_cache::{package_cache::PackageCache, validation::ValidationMode};
@@ -46,6 +47,10 @@ impl reqwest_middleware::Middleware for ChannelScope {
 #[serde(deny_unknown_fields)]
 struct Request {
     protocol: u32,
+    #[serde(default)]
+    operation: Option<String>,
+    #[serde(default)]
+    lock: Option<String>,
     prefix: PathBuf,
     cache: PathBuf,
     platform: String,
@@ -124,8 +129,10 @@ async fn run() -> Result<()> {
         let mut delta = std::collections::BTreeMap::new();
         for (key, value) in after.iter() {
             if before.get(key) != Some(value) {
-                delta.insert(key.to_str().context("invalid activation key")?,
-                             value.to_str().context("invalid activation value")?);
+                delta.insert(
+                    key.to_str().context("invalid activation key")?,
+                    value.to_str().context("invalid activation value")?,
+                );
             }
         }
         for (key, _) in before.iter() {
@@ -144,23 +151,42 @@ async fn run() -> Result<()> {
         println!("{}", serde_json::to_string(&packages)?);
         return Ok(());
     }
-    if !args.is_empty() {
+    let lock_protocol = args.len() == 1 && args[0] == "dependency-lock";
+    if !args.is_empty() && !lock_protocol {
         bail!("unknown helper command")
     }
+    let limit = if lock_protocol {
+        6 * 1024 * 1024
+    } else {
+        1024 * 1024
+    };
     let mut input = String::new();
     std::io::stdin()
-        .take(1024 * 1024 + 1)
+        .take(limit + 1)
         .read_to_string(&mut input)?;
-    if input.len() > 1024 * 1024 {
+    if input.len() > limit as usize {
         bail!("request too large");
     }
     let request: Request = serde_json::from_str(&input).context("invalid helper request")?;
-    if request.protocol != 1 || request.channels.is_empty() || request.packages.is_empty() {
+    let action = request.operation.as_deref();
+    let resolve = action == Some("resolve");
+    let replay = matches!(action, Some("check" | "install"));
+    if lock_protocol {
+        if request.protocol != 2 || !(resolve || replay) || replay != request.lock.is_some() {
+            bail!("invalid dependency lock operation");
+        }
+    } else if request.protocol != 1 || action.is_some() || request.lock.is_some() {
+        bail!("invalid legacy request");
+    }
+    if request.channels.is_empty() || request.packages.is_empty() {
         bail!("protocol must be 1 and channels and packages must be nonempty");
     }
     let platform = Subdir::from_str(&request.platform)?;
-    if Some(platform) != Subdir::current() {
+    if !resolve && Some(platform) != Subdir::current() {
         bail!("native platform required");
+    }
+    if replay && request.platform != "linux-64" {
+        bail!("locked installation unqualified on this target");
     }
     let specs = request
         .packages
@@ -257,31 +283,33 @@ async fn run() -> Result<()> {
             }
             remote_channels.push(Channel::from_str(url.as_str(), &config)?);
         }
-        let gateway = Gateway::builder()
-            .with_cache_dir(request.cache.join("repodata"))
-            .with_client(client.clone())
-            .with_max_concurrent_requests(8)
-            .with_channel_config(GatewayChannelConfig {
-                default: SourceConfig {
-                    sharded_enabled: true,
-                    ..Default::default()
-                },
-                per_channel: Default::default(),
-            })
-            .finish();
-        let data = gateway
-            .query(
-                remote_channels.clone(),
-                [platform, Subdir::NoArch],
-                specs.clone(),
-            )
-            .recursive(true)
-            .await?;
-        repositories.extend(
-            data.iter()
-                .map(|repo| repo.iter().cloned().collect::<Vec<_>>()),
-        );
-    } else {
+        if !replay {
+            let gateway = Gateway::builder()
+                .with_cache_dir(request.cache.join("repodata"))
+                .with_client(client.clone())
+                .with_max_concurrent_requests(8)
+                .with_channel_config(GatewayChannelConfig {
+                    default: SourceConfig {
+                        sharded_enabled: true,
+                        ..Default::default()
+                    },
+                    per_channel: Default::default(),
+                })
+                .finish();
+            let data = gateway
+                .query(
+                    remote_channels.clone(),
+                    [platform, Subdir::NoArch],
+                    specs.clone(),
+                )
+                .recursive(true)
+                .await?;
+            repositories.extend(
+                data.iter()
+                    .map(|repo| repo.iter().cloned().collect::<Vec<_>>()),
+            );
+        }
+    } else if !replay {
         for source in &request.channels {
             let path = if source.starts_with("file:") {
                 Url::parse(source)?
@@ -300,6 +328,9 @@ async fn run() -> Result<()> {
             let channel = Channel::from_str(channel_url.as_str(), &config)?;
             for subdir in [platform.to_string(), "noarch".to_string()] {
                 let metadata = path.join(&subdir).join("repodata.json");
+                if resolve && !metadata.exists() {
+                    bail!("missing target repodata");
+                }
                 if !metadata.exists() {
                     continue;
                 }
@@ -324,21 +355,38 @@ async fn run() -> Result<()> {
             }
         }
     }
-    let installed = PrefixRecord::collect_from_prefix::<PrefixRecord>(&request.prefix)?;
-    let result = Solver.solve(SolverTask {
-        virtual_packages: rattler_virtual_packages::VirtualPackages::detect(
-            &Default::default(),
-            None,
-        )?
-        .into_generic_virtual_packages()
-        .collect(),
-        specs: specs.clone(),
-        channel_priority: ChannelPriority::Strict,
-        locked_packages: installed.iter().map(|r| &r.repodata_record).collect(),
-        ..SolverTask::from_iter(&repositories)
-    })?;
+    let installed = if resolve || action == Some("check") {
+        Vec::new()
+    } else {
+        PrefixRecord::collect_from_prefix::<PrefixRecord>(&request.prefix)?
+    };
+    let records = if let Some(text) = &request.lock {
+        let records = locking::decode(platform, text)?;
+        locking::validate(&records, &specs, &locking::assumptions(platform)?)?;
+        let native: Vec<_> =
+            rattler_virtual_packages::VirtualPackages::detect(&Default::default(), None)?
+                .into_generic_virtual_packages()
+                .collect();
+        locking::validate(&records, &specs, &native)?;
+        records
+    } else {
+        let result = Solver.solve(SolverTask {
+            virtual_packages: if resolve {
+                locking::assumptions(platform)?
+            } else {
+                rattler_virtual_packages::VirtualPackages::detect(&Default::default(), None)?
+                    .into_generic_virtual_packages()
+                    .collect()
+            },
+            specs: specs.clone(),
+            channel_priority: ChannelPriority::Strict,
+            locked_packages: installed.iter().map(|r| &r.repodata_record).collect(),
+            ..SolverTask::from_iter(&repositories)
+        })?;
+        result.records
+    };
     if remote {
-        for record in &result.records {
+        for record in &records {
             if record.package_record.sha256.is_none() {
                 bail!("package archive requires SHA-256");
             }
@@ -361,9 +409,21 @@ async fn run() -> Result<()> {
             }
         }
     }
+    if lock_protocol && !remote {
+        locking::check_local(&records, &request.channels)?;
+    }
+    if resolve {
+        locking::validate(&records, &specs, &locking::assumptions(platform)?)?;
+        print!("{}", locking::encode(platform, records)?);
+        return Ok(());
+    }
+    if action == Some("check") {
+        return Ok(());
+    }
     if !installed.is_empty() {
         bail!("Rattler requires an unowned Conda prefix");
     }
+    let expected = replay.then(|| records.clone());
     Installer::new()
         .with_download_client(client)
         .with_concurrent_requests_semaphore(std::sync::Arc::new(tokio::sync::Semaphore::new(8)))
@@ -378,7 +438,17 @@ async fn run() -> Result<()> {
         .with_target_platform(platform)
         .with_installed_packages(installed)
         .with_requested_specs(specs)
-        .install(&request.prefix, result.records)
+        .install(&request.prefix, records)
         .await?;
+    if let Some(expected) = expected {
+        let actual = PrefixRecord::collect_from_prefix::<PrefixRecord>(&request.prefix)?;
+        if actual.len() != expected.len()
+            || expected
+                .iter()
+                .any(|r| !actual.iter().any(|a| a.repodata_record == *r))
+        {
+            bail!("installed records differ from dependency lock");
+        }
+    }
     Ok(())
 }

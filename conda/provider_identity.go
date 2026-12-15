@@ -35,6 +35,9 @@ func fileIdentity(path string) (string, error) {
 
 // Store only the digest in blueprints. Profile contents may contain credentials.
 func providerResolutionIdentity(layer ProviderLayer) (string, error) {
+	return providerIdentity(layer, true)
+}
+func providerIdentity(layer ProviderLayer, includeRepodata bool) (string, error) {
 	config, err := settings.SummonSettings()
 	if err != nil {
 		return "", err
@@ -53,7 +56,7 @@ func providerResolutionIdentity(layer ProviderLayer) (string, error) {
 		fields["embeddedDefault"] = d
 	}
 	files := map[string]string{"ca": common.CaBundleFile()}
-	if (layer.Provider == "rattler" || layer.Provider == "micromamba") && slices.Contains(layer.Channels, "local") {
+	if includeRepodata && (layer.Provider == "rattler" || layer.Provider == "micromamba") && slices.Contains(layer.Channels, "local") {
 		if channel, ok := LocalChannel(); ok {
 			for _, subdir := range []string{rattlerSubdir(), "noarch"} {
 				files["channel-"+subdir] = filepath.Join(channel, subdir, "repodata.json")

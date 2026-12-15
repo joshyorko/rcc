@@ -6,6 +6,7 @@ import (
 	"github.com/joshyorko/rcc/conda"
 	"github.com/joshyorko/rcc/journal"
 	"github.com/joshyorko/rcc/operations"
+	"github.com/joshyorko/rcc/pretty"
 
 	"github.com/spf13/cobra"
 )
@@ -29,6 +30,9 @@ in your own machine.`,
 		if common.DebugFlag() {
 			defer common.Stopwatch("Task run lasted").Report()
 		}
+		release, err := selectLock(cmd, robotFile)
+		pretty.Guard(err == nil, 1, "Dependency lock admission: %v", err)
+		defer release()
 		simple, config, todo, label := operations.LoadTaskWithEnvironment(robotFile, runTask, forceFlag)
 		cloud.InternalBackgroundMetric(common.ControllerIdentity(), "rcc.cli.run", common.Version)
 		commandline := todo.Commandline()
@@ -55,6 +59,7 @@ func init() {
 	rootCmd.AddCommand(runCmd)
 	taskCmd.AddCommand(runCmd)
 
+	runCmd.Flags().String("locked", "", "Require exact native replay from this dependency lock.")
 	runCmd.Flags().StringVarP(&environmentFile, "environment", "e", "", "Full path to the 'env.json' development environment data file.")
 	runCmd.Flags().StringVarP(&robotFile, "robot", "r", "robot.yaml", "Full path to the 'robot.yaml' configuration file.")
 	runCmd.Flags().StringVarP(&runTask, "task", "t", "", "Task to run from the configuration file.")
