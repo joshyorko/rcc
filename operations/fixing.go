@@ -44,7 +44,7 @@ func prepareScript(fullpath string, file os.FileInfo) {
 	}
 	var header [256]byte
 	n, _ := handle.Read(header[:])
-	handle.Close()
+	_ = handle.Close()
 	line, _, _ := bytes.Cut(header[:n], []byte("\n"))
 	if !bytes.HasPrefix(line, []byte("#!")) || !bytes.HasPrefix(bytes.TrimLeft(line[2:], " \t"), []byte("/")) {
 		return
@@ -53,7 +53,7 @@ func prepareScript(fullpath string, file os.FileInfo) {
 	if mode&0o100 == 0 {
 		// Grant execute only to users who already have read permission.
 		if err := os.Chmod(fullpath, mode|(mode&0o444)>>2); err != nil {
-			common.Debug("Failed to make script executable: %v", err)
+			_ = common.Debug("Failed to make script executable: %v", err)
 		}
 	}
 }
