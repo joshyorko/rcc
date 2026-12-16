@@ -11,28 +11,6 @@ import (
 	"github.com/joshyorko/rcc/robot"
 )
 
-var (
-	nonExecutableExtensions = make(map[string]bool)
-)
-
-func init() {
-	nonExecutableExtensions[".svg"] = true
-	nonExecutableExtensions[".bmp"] = true
-	nonExecutableExtensions[".png"] = true
-	nonExecutableExtensions[".gif"] = true
-	nonExecutableExtensions[".jpg"] = true
-	nonExecutableExtensions[".jpeg"] = true
-	nonExecutableExtensions[".md"] = true
-	nonExecutableExtensions[".txt"] = true
-	nonExecutableExtensions[".htm"] = true
-	nonExecutableExtensions[".html"] = true
-	nonExecutableExtensions[".csv"] = true
-	nonExecutableExtensions[".yml"] = true
-	nonExecutableExtensions[".yaml"] = true
-	nonExecutableExtensions[".json"] = true
-	nonExecutableExtensions[".robot"] = true
-}
-
 func ToUnix(content []byte) []byte {
 	parts := bytes.Split(content, []byte{'\r'})
 	return bytes.Join(parts, []byte{})
@@ -50,14 +28,34 @@ func fixShellFile(fullpath string) {
 	}
 }
 
-func makeExecutable(fullpath string, file os.FileInfo) {
-	extension := strings.ToLower(filepath.Ext(file.Name()))
-	ignore, ok := nonExecutableExtensions[extension]
-	if ok && ignore || file.Mode() == 0o755 || strings.HasPrefix(file.Name(), ".") {
+// A PATH directory can also be the entire project. Only a script with an
+// interpreter line opts into executable permissions, regardless of its filename.
+func prepareScript(fullpath string, file os.FileInfo) {
+	if !file.Mode().IsRegular() || strings.HasPrefix(file.Name(), ".") {
 		return
 	}
-	os.Chmod(fullpath, 0o755)
-	common.Debug("Making file executable: %v", fullpath)
+	// Shell files can also be invoked explicitly with sh, without a shebang.
+	if strings.EqualFold(filepath.Ext(file.Name()), ".sh") {
+		fixShellFile(fullpath)
+	}
+	handle, err := os.Open(fullpath)
+	if err != nil {
+		return
+	}
+	var header [256]byte
+	n, _ := handle.Read(header[:])
+	_ = handle.Close()
+	line, _, _ := bytes.Cut(header[:n], []byte("\n"))
+	if !bytes.HasPrefix(line, []byte("#!")) || !bytes.HasPrefix(bytes.TrimLeft(line[2:], " \t"), []byte("/")) {
+		return
+	}
+	mode := file.Mode().Perm()
+	if mode&0o100 == 0 {
+		// Grant execute only to users who already have read permission.
+		if err := os.Chmod(fullpath, mode|(mode&0o444)>>2); err != nil {
+			_ = common.Debug("Failed to make script executable: %v", err)
+		}
+	}
 }
 
 func ensureFilesExecutable(dir string) {
@@ -72,15 +70,7 @@ func ensureFilesExecutable(dir string) {
 	}
 
 	for _, file := range files {
-		if file.IsDir() {
-			continue
-		}
-		fullpath := filepath.Join(dir, file.Name())
-		extension := strings.ToLower(filepath.Ext(fullpath))
-		if extension == ".sh" {
-			fixShellFile(fullpath)
-		}
-		makeExecutable(fullpath, file)
+		prepareScript(filepath.Join(dir, file.Name()), file)
 	}
 }
 
