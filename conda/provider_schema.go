@@ -81,6 +81,10 @@ func parseExplicitProviderEnvironment(content []byte, actions, dev, verifyPolicy
 		scripts = post.Actions
 	}
 	plan := spec.plan()
+	if active := activeLock.Load(); verifyPolicy && active != nil {
+		env := &Environment{ProviderPlan: plan, PostInstall: scripts}
+		return env, true, active.bind(env)
+	}
 	if verifyPolicy {
 		for i, layer := range plan.Layers {
 			key, err := providerResolutionIdentity(layer)

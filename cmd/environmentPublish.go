@@ -47,6 +47,11 @@ func newEnvironmentPublishCommand(dependencies environmentCommandDependencies) *
 			if environmentFile != "" {
 				robotFile = environmentFile
 			}
+			release, err := selectLock(command, robotFile)
+			if err != nil {
+				return err
+			}
+			defer release()
 			if dependencies.newProvider == nil || dependencies.publish == nil {
 				return fmt.Errorf("environment publish dependencies are unavailable")
 			}
@@ -124,6 +129,7 @@ func newEnvironmentPublishCommand(dependencies environmentCommandDependencies) *
 			})
 		},
 	}
+	command.Flags().String("locked", "", "Require exact native replay from this dependency lock.")
 	command.Flags().StringVar(&robotFile, "robot", "", "Path to robot.yaml.")
 	command.Flags().StringVar(&environmentFile, "environment", "", "Path to package.yaml or robot.yaml environment source.")
 	command.Flags().StringVar(&providerURL, "provider", "", "Environment artifact provider URL.")

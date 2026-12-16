@@ -40,6 +40,7 @@ func newEnvironmentCommand(dependencies environmentCommandDependencies) *cobra.C
 		Args:  cobra.NoArgs,
 	}
 	command.AddCommand(
+		newLockCommand(),
 		newEnvironmentPublishCommand(dependencies),
 		newEnvironmentAcquireCommand(dependencies),
 		newEnvironmentExportCommand(dependencies),
