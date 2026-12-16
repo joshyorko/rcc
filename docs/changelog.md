@@ -1,6 +1,22 @@
 # rcc change log
 ## Unreleased
 
+<a name="v18202"></a>
+## v18.20.2 (date: 16.12.2026)
+
+- Preserve permissions on source and configuration files in robot PATH
+  directories. Automatic execute permissions now require a visible regular
+  script with an absolute interpreter in its shebang. Invoke scripts without
+  a shebang through their interpreter or set permissions explicitly
+  (GH#327, PR#328).
+- Use `rcc env lock` to resolve a single Rattler Conda layer for Linux and
+  macOS on x86-64 and ARM64, and Windows on x86-64. Only Linux x86-64
+  supports exact replay with `--locked` on `run` and `env publish`.
+  Mixed providers and post-install commands are unsupported in locked mode.
+  Existing unlocked runs and freeze behavior are unchanged. See
+  [dependency locks](../helper/README.md#opt-in-conda-dependency-locks)
+  for target assumptions and trust requirements (GH#322, PR#329).
+
 <a name="v18201"></a>
 ## v18.20.1 (date: 12.12.2026)
 

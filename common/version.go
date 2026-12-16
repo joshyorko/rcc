@@ -1,5 +1,5 @@
 package common
 
 const (
-	Version = `v18.20.1`
+	Version = `v18.20.2`
 )
