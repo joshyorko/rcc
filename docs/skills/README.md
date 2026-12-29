@@ -17,6 +17,7 @@ Inside this checkout, repository-local guidance is authoritative for RCC impleme
 - [`verify-lease-reclamation`](verify-lease-reclamation/SKILL.md): active/ambiguous lease protection, dry-run and ordered reclamation.
 - [`verify-process-execution`](verify-process-execution/SKILL.md): executable selection, direct-child supervision, reaping and lease cleanup.
 - [`verify-bundle-flow`](verify-bundle-flow/SKILL.md): task result versus output finalization and command result.
+- [`verify-blueprint-inputs`](verify-blueprint-inputs/SKILL.md): bounded Go checks for robot and command-line path aliases, input order and merge behavior.
 - [`verify-provider-lifecycle`](verify-provider-lifecycle/SKILL.md): explicit provider identity and admission, executable publication, ordered prefix reuse and build readiness.
 - [`verify-provider-recovery`](verify-provider-recovery/SKILL.md): committed journal replay and deferred provider initialization.
 
