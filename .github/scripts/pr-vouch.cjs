@@ -10,9 +10,16 @@ const overlap = 'possible-duplicate'
 const managed = new Set([...trustLabels.values(), overlap])
 
 // A local closing reference is a hint for review, never grounds for closing a PR.
-function references(body) {
-  const closing = /\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed))\s*:?\s+#([1-9]\d*)\b/gi
-  return Array.from((body || '').matchAll(closing), match => match[1])
+function references(body, repo) {
+  const local = (repo.owner + '/' + repo.repo).toLowerCase()
+  const closing = /\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed))\s*:?\s+(\S+)/gi
+  const ids = []
+  for (const [, target] of (body || '').matchAll(closing)) {
+    const ref = /^(?:([\w.-]+\/[\w.-]+))?#([1-9]\d*)\b/.exec(target) ||
+      /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d*)\b/i.exec(target)
+    if (ref && (!ref[1] || ref[1].toLowerCase() === local)) ids.push(ref[2])
+  }
+  return ids
 }
 
 module.exports = async function triage({ github, context, status }) {
@@ -26,14 +33,16 @@ module.exports = async function triage({ github, context, status }) {
   if (pr.state !== 'open' || pr.user.id !== event.pull_request.user.id ||
       !pr.head.repo || pr.head.repo.id === event.repository.id) return
 
+  // Moderation must not depend on label availability or a concurrent label edit.
+  if (status === 'denounced') await github.rest.pulls.update({ ...pull, state: 'closed' })
   const desired = [label]
-  const refs = new Set(references(pr.body))
+  const refs = new Set(references(pr.body, repo))
   if (status !== 'denounced' && refs.size) {
     const open = await github.paginate(github.rest.pulls.list, {
       ...repo, state: 'open', base: pr.base.ref, per_page: 100
     })
     const matches = open.filter(other => other.number < number &&
-      references(other.body).some(ref => refs.has(ref)))
+      references(other.body, repo).some(ref => refs.has(ref)))
     if (matches.length) {
       desired.push(overlap)
       console.log('Earlier PRs referencing the same issue:', matches.map(p => p.number))
@@ -49,5 +58,4 @@ module.exports = async function triage({ github, context, status }) {
   }
   const labels = desired.filter(name => !existing.has(name))
   if (labels.length) await github.rest.issues.addLabels({ ...issue, labels })
-  if (status === 'denounced') await github.rest.pulls.update({ ...pull, state: 'closed' })
 }

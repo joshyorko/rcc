@@ -42,7 +42,7 @@ test('overlapping issue flags the later PR and keeps it open', async () => {
 test('only an explicit denouncement closes the current fork PR', async () => {
   const f = fixture('denounced')
   await f.run()
-  assert.deepEqual(f.writes, [['add', 334, 'vouch:denounced'], ['closed', 334]])
+  assert.deepEqual(f.writes, [['closed', 334], ['add', 334, 'vouch:denounced']])
 })
 
 test('vouch and write access update only managed labels', async () => {
@@ -86,4 +86,22 @@ test('a bot name alone grants no trust or CI approval', async () => {
   const f = fixture('bot', { body: null })
   await f.run()
   assert.deepEqual(f.writes, [['add', 334, 'vouch:unvouched']])
+})
+
+test('qualified local references match shorthand, but foreign links never do', async () => {
+  for (const ref of ['OWNER/Repo#332', 'https://github.com/Owner/repo/issues/332']) {
+    const f = fixture('unknown', { body: 'Resolves ' + ref })
+    await f.run()
+    assert.deepEqual(f.writes, [['add', 334, 'vouch:unvouched', 'possible-duplicate']])
+  }
+  const f = fixture('unknown', { body: 'Fixes https://github.com/other/repo/issues/332' })
+  await f.run()
+  assert.deepEqual(f.writes, [['add', 334, 'vouch:unvouched']])
+})
+
+test('a label failure cannot prevent an explicit block', async () => {
+  const f = fixture('denounced', { labels: [{ name: 'vouch:unvouched' }] })
+  f.github.rest.issues.removeLabel = async () => { throw new Error('label error') }
+  await assert.rejects(f.run(), /label error/)
+  assert.deepEqual(f.writes, [['closed', 334]])
 })

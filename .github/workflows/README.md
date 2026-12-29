@@ -33,12 +33,15 @@ Edit `.github/VOUCHED.td` on the default branch, one entry per line.
 Use `github:username` to vouch or `-github:username reason` to denounce.
 Vouch treats write collaborators as trusted. A trusted label does not grant
 permissions. Unlisted users and bots stay open for review. Only a denounced
-result closes a fork PR. To undo a block, remove its entry first, then reopen.
+result closes a fork PR. To undo a block, remove its entry on
+the default branch and wait for any earlier triage jobs to finish before
+reopening. If an older run closes it again, reopen once that run has finished.
 The policy runs on open, reopen and body or base edits. It does not sweep old PRs.
 
 A `possible-duplicate` label means an earlier open PR targets the same branch
 and both descriptions use a closing reference such as `Fixes #123` or
-`Closes #123`. Check the earlier PR numbers in the triage log before deciding.
+`Closes #123`. Same-repository issue URLs and `owner/repo#123` also match.
+Check the earlier PR numbers in the triage log before deciding.
 Other references and overlapping files alone do not trigger this hint.
 
 Run `node --test .github/scripts/pr-vouch.test.cjs` for the offline cases.
