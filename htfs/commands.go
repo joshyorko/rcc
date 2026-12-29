@@ -257,7 +257,7 @@ func RobotBlueprints(userBlueprints []string, packfile string) (robot.Robot, []s
 	var err error
 	var config robot.Robot
 
-	blueprints := make([]string, 0, len(userBlueprints)+2)
+	blueprints := make([]string, 0, len(userBlueprints)+1)
 
 	if len(packfile) > 0 {
 		config, err = robot.LoadRobotYaml(packfile, false)
@@ -266,7 +266,27 @@ func RobotBlueprints(userBlueprints []string, packfile string) (robot.Robot, []s
 		}
 	}
 
-	return config, append(blueprints, userBlueprints...)
+	blueprints = append(blueprints, userBlueprints...)
+	if len(blueprints) < 2 {
+		return config, blueprints
+	}
+
+	seen := make(map[string]bool, len(blueprints))
+	unique := blueprints[:0]
+	for _, filename := range blueprints {
+		path, err := filepath.EvalSymlinks(filename)
+		if err == nil {
+			path, err = filepath.Abs(path)
+		}
+		if err == nil {
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+		}
+		unique = append(unique, filename)
+	}
+	return config, unique
 }
 
 func ComposeFinalBlueprint(userFiles []string, packfile string, devDependencies bool) (config robot.Robot, blueprint []byte, err error) {
