@@ -253,20 +253,55 @@ func RestoreLayersTo(tree MutableLibrary, identityfile string, targetDir string)
 	return conda.SkipNoLayers
 }
 
+func canonicalBlueprintKey(filename string) string {
+	trimmed := strings.TrimSpace(filename)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return filepath.Clean(trimmed)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	abs = filepath.Clean(abs)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(abs)
+	}
+	return abs
+}
+
 func RobotBlueprints(userBlueprints []string, packfile string) (robot.Robot, []string) {
 	var err error
 	var config robot.Robot
 
 	blueprints := make([]string, 0, len(userBlueprints)+2)
+	seen := make(map[string]bool, len(userBlueprints)+2)
+	appendUnique := func(filename string) {
+		if len(filename) == 0 {
+			return
+		}
+		key := canonicalBlueprintKey(filename)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		blueprints = append(blueprints, filename)
+	}
 
 	if len(packfile) > 0 {
 		config, err = robot.LoadRobotYaml(packfile, false)
 		if err == nil {
-			blueprints = append(blueprints, config.CondaConfigFile())
+			appendUnique(config.CondaConfigFile())
 		}
 	}
 
-	return config, append(blueprints, userBlueprints...)
+	for _, blueprint := range userBlueprints {
+		appendUnique(blueprint)
+	}
+
+	return config, blueprints
 }
 
 func ComposeFinalBlueprint(userFiles []string, packfile string, devDependencies bool) (config robot.Robot, blueprint []byte, err error) {
