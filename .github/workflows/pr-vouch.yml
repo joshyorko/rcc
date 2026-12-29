@@ -1,0 +1,79 @@
+name: Fork PR triage
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+  # Verify the integration on the default branch without touching a PR.
+  push:
+    branches: [main]
+    paths:
+      - .github/VOUCHED.td
+      - .github/scripts/pr-vouch*.cjs
+      - .github/workflows/pr-vouch.yml
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  classify:
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (github.event.pull_request.head.repo.id != github.event.repository.id &&
+       (github.event.action != 'edited' || github.event.changes.body || github.event.changes.base))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.vouch.outputs.status }}
+    steps:
+      - name: Check the author against the default branch trust list
+        id: vouch
+        uses: mitchellh/vouch/action/check-user@d66fa29a64600490892131ad87597c30c91fcac4 # v1.5.0
+        with:
+          user: ${{ github.event.pull_request.user.login || github.actor }}
+          allow-fail: 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Load the policy and tests for a read-only smoke test
+        if: github.event_name != 'pull_request_target'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/pr-vouch*.cjs
+
+      - name: Exercise the policy offline
+        if: github.event_name != 'pull_request_target'
+        run: node --test .github/scripts/pr-vouch.test.cjs
+
+  triage:
+    if: github.event_name == 'pull_request_target'
+    needs: classify
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: vouch-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      # Never fetch a fork head, merge ref, artifacts or scripts supplied by the PR.
+      - name: Load only the policy from the trusted default branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/pr-vouch.cjs
+
+      - name: Label the fork PR and close only explicitly denounced authors
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          VOUCH_STATUS: ${{ needs.classify.outputs.status }}
+        with:
+          script: |
+            const triage = require('./.github/scripts/pr-vouch.cjs')
+            await triage({ github, context, status: process.env.VOUCH_STATUS })

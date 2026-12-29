@@ -12,6 +12,7 @@ operation.
 
 | Workflow | Purpose | Trigger |
 |----------|---------|---------|
+| [pr-vouch.yml](#fork-pr-triage) | Vouch and flag potential duplicates | Fork PRs, policy changes, manual |
 | [rcc.yaml](#rccyaml) | Main CI and manual release preparation | Push to `main`, PRs, manual |
 | [create-release-tag.yml](#create-release-tagyml) | Read-only migration hold | Manual |
 | [codeql-analysis.yml](#codeql-analysisyml) | Security scanning | Push/PR to `master`, weekly |
@@ -20,6 +21,33 @@ operation.
 | [codex-pr-review.txt](#codex-pr-reviewtxt) | AI-powered PR reviews | PR events (template/disabled) |
 
 ---
+
+## Fork PR triage
+
+Keep **Require approval for all external contributors** enabled in Settings →
+Actions → General. Review the diff and workflow changes before approving a fork
+run. The small `pr-vouch.yml` workflow runs separately under `pull_request_target`.
+It reads PR metadata and the trusted default branch. It cannot approve CI.
+
+Edit `.github/VOUCHED.td` on the default branch, one entry per line.
+Use `github:username` to vouch or `-github:username reason` to denounce.
+Vouch treats write collaborators as trusted. A trusted label does not grant
+permissions. Unlisted users and bots stay open for review. Only a denounced
+result closes a fork PR. To undo a block, remove its entry on
+the default branch and wait for any earlier triage jobs to finish before
+reopening. If an older run closes it again, reopen once that run has finished.
+The policy runs on open, reopen and body or base edits. It does not sweep old PRs.
+
+A `possible-duplicate` label means an earlier open PR targets the same branch
+and both descriptions use a closing reference such as `Fixes #123` or
+`Closes #123`. Same-repository issue URLs and `owner/repo#123` also match.
+Check the earlier PR numbers in the triage log before deciding.
+Other references and overlapping files alone do not trigger this hint.
+
+Run `node --test .github/scripts/pr-vouch.test.cjs` for the offline cases.
+A manual **Fork PR triage** run tests the policy and checks the triggering
+account with read-only access. Disable this workflow to pause triage while
+keeping GitHub's approval requirement in place.
 
 ## rcc.yaml
 
